@@ -120,7 +120,7 @@ export function RecordForm({ fields, values, errors, onChange, isCreate, disable
                     value={String(v ?? '')} onChange={(e) => set(e.target.value)} onBlur={() => { const t = String(v ?? ''); onChange(f.name, formatNpwp(t)); setBlurErrors((p) => ({ ...p, [f.name]: npwpError(t) })) }} className={inputCls} />
                 default:
                   return (
-                    <input {...a} type={f.type === 'number' ? 'number' : f.type} maxLength={f.maxLength}
+                    <input {...a} type={f.type === 'datetime' ? 'datetime-local' : f.type} maxLength={f.maxLength}
                       autoComplete={f.type === 'password' ? 'new-password' : 'off'}
                       value={String(v ?? '')} onChange={(e) => set(e.target.value)} className={inputCls} />
                   )

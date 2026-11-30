@@ -21,6 +21,8 @@ export type CrudConfig = {
   /** Bagian tambahan di drawer saat mengedit (mis. denominasi). */
   extra?: (rec: Row, canWrite: boolean, refresh: () => void) => ReactNode
   canDelete?: (r: Row) => boolean
+  /** Baris yang hanya bisa dilihat (mis. data dari SAP): tanpa Simpan dan Hapus. */
+  locked?: (r: Row) => boolean
   /** Filter tambahan di toolbar (dikirim sebagai query ?name=value). */
   filters?: Filter[]
   /** Drawer lebar + formulir 2 kolom. Default: otomatis bila field lebih dari 4. */
@@ -85,6 +87,7 @@ export function CrudPage({ me, cfg }: { me: Me; cfg: CrudConfig }) {
   })
 
   const rows = list.data?.data ?? []
+  const writable = (r: Row) => canWrite && !cfg.locked?.(r)
   const meta = list.data?.meta
 
   return (
@@ -144,8 +147,8 @@ export function CrudPage({ me, cfg }: { me: Me; cfg: CrudConfig }) {
                 {cfg.columns.map((c) => <td key={c.key} className={`px-3 py-2 ${c.className ?? ''}`}>{c.render ? c.render(r) : String(r[c.key] ?? '—')}</td>)}
                 <td className="px-3 py-2">
                   <span className="flex justify-end gap-1">
-                    <button type="button" onClick={() => setEditing(r)} aria-label={`${canWrite ? 'Ubah' : 'Lihat'} ${cfg.noun}`} title={canWrite ? 'Ubah' : 'Lihat'} className="rounded-lg p-2 hover:bg-surface"><Pencil size={16} aria-hidden="true" /></button>
-                    {canWrite && (cfg.canDelete?.(r) ?? true) && (
+                    <button type="button" onClick={() => setEditing(r)} aria-label={`${writable(r) ? 'Ubah' : 'Lihat'} ${cfg.noun}`} title={writable(r) ? 'Ubah' : 'Lihat'} className="rounded-lg p-2 hover:bg-surface"><Pencil size={16} aria-hidden="true" /></button>
+                    {writable(r) && (cfg.canDelete?.(r) ?? true) && (
                       <button type="button" onClick={() => setToDelete(r)} aria-label={`Hapus ${cfg.noun}`} title="Hapus" className="rounded-lg p-2 text-danger hover:bg-surface"><Trash2 size={16} aria-hidden="true" /></button>
                     )}
                   </span>
@@ -168,7 +171,7 @@ export function CrudPage({ me, cfg }: { me: Me; cfg: CrudConfig }) {
       )}
 
       {editing && (
-        <EditDrawer cfg={cfg} target={editing} canWrite={canWrite} onClose={() => setEditing(null)}
+        <EditDrawer cfg={cfg} target={editing} canWrite={editing === 'new' ? canWrite : writable(editing)} onClose={() => setEditing(null)}
           onSaved={() => { setEditing(null); refresh() }} refresh={refresh} />
       )}
       <ConfirmDialog open={!!toDelete} title={`Hapus ${cfg.noun}?`} message="Data yang dihapus tidak bisa dikembalikan." busy={del.isPending}

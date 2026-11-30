@@ -371,7 +371,7 @@ func (f Field) parse(v any) (any, string) {
 		s, _ := v.(string)
 		for _, layout := range []string{"2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-02 15:04:05", "2006-01-02 15:04", "2006-01-02", time.RFC3339} {
 			if t, err := time.Parse(layout, strings.TrimSpace(s)); err == nil {
-				return t.Format("2006-01-02T15:04:05"), ""
+				return t.UTC().Format("2006-01-02T15:04:05"), ""
 			}
 		}
 		return nil, "Waktu tidak valid."

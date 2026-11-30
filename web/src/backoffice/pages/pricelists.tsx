@@ -33,7 +33,7 @@ function useProductUnits(product: Row | null): Opt[] {
 }
 
 /** Cari produk lewat API (bukan memuat semua): ketik minimal 2 huruf SKU/nama/barcode. */
-function ProductPicker({ value, onPick, disabled }: { value: Row | null; onPick: (p: Row | null) => void; disabled?: boolean }) {
+export function ProductPicker({ value, onPick, disabled }: { value: Row | null; onPick: (p: Row | null) => void; disabled?: boolean }) {
   const [q, setQ] = useState('')
   const res = useQuery({ queryKey: ['product-search', q], queryFn: () => api<{ data: Row[] }>(`/api/products?q=${encodeURIComponent(q)}&per_page=8&sort=sku&dir=asc`), enabled: q.trim().length >= 2, staleTime: 15_000 })
   if (value) {

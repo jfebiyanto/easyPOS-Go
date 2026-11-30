@@ -22,6 +22,7 @@ import (
 	"github.com/jfebiyanto/easyPOS-Go/internal/org"
 	"github.com/jfebiyanto/easyPOS-Go/internal/platform/httpx"
 	"github.com/jfebiyanto/easyPOS-Go/internal/platform/storage"
+	"github.com/jfebiyanto/easyPOS-Go/internal/promotion"
 )
 
 const (
@@ -100,6 +101,7 @@ func New(d Deps) http.Handler {
 			r.With(s.route("admin.settings.update")).Put("/settings", s.putSettings)
 			org.Mount(binder, r)
 			catalog.Mount(binder, r, d.StorageDir)
+			promotion.Mount(binder, r)
 			r.With(s.route("admin.numberings.index")).Get("/numberings", s.getNumberings)
 			r.With(s.route("admin.numberings.update")).Put("/numberings", s.putNumberings)
 			r.With(s.route("admin.numberings.next")).Post("/numberings/{type}/next", s.nextNumber)

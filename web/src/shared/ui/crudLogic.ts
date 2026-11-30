@@ -22,7 +22,7 @@ export type CustomCtx = {
 export type FieldDef = {
   name: string
   label: string
-  type: 'text' | 'textarea' | 'number' | 'money' | 'switch' | 'select' | 'password' | 'date' | 'npwp' | 'email' | 'custom'
+  type: 'text' | 'textarea' | 'number' | 'money' | 'switch' | 'select' | 'password' | 'date' | 'datetime' | 'npwp' | 'email' | 'custom'
   /** Hanya type 'custom': render sendiri; nilai dibawa apa adanya ke payload. */
   render?: (c: CustomCtx) => ReactNode
   /** Nilai awal field custom dari record (edit). */
@@ -51,10 +51,19 @@ export function initialValues(fields: FieldDef[], rec?: Row | null): Values {
   const v: Values = {}
   for (const f of fields) {
     if (rec && f.fromRecord) v[f.name] = f.fromRecord(rec)
-    else if (rec) v[f.name] = f.type === 'password' ? '' : f.type === 'npwp' ? formatNpwp(String(rec[f.name] ?? '')) : (rec[f.name] ?? emptyDefault(f))
+    else if (rec) v[f.name] = f.type === 'password' ? '' : f.type === 'npwp' ? formatNpwp(String(rec[f.name] ?? '')) : f.type === 'datetime' ? utcToLocalInput(rec[f.name]) : (rec[f.name] ?? emptyDefault(f))
     else v[f.name] = f.default ?? emptyDefault(f)
   }
   return v
+}
+
+// shortcut: memakai zona waktu browser; ganti ke zona waktu perusahaan bila admin bekerja dari zona lain.
+/** Waktu UTC dari server ("2026-01-01T00:00:00") -> nilai input datetime-local. */
+export function utcToLocalInput(s: unknown): string {
+  if (!s) return ''
+  const d = new Date(`${s}Z`)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
 /** Hanya digit NPWP (maks 16): inilah yang disimpan di database. */
@@ -85,6 +94,7 @@ export function buildPayload(fields: FieldDef[], values: Values, isCreate: boole
     else if (f.type === 'switch') out[f.name] = !!v
     else if (v === '' || v == null) out[f.name] = f.required ? '' : null
     else if (f.type === 'number') out[f.name] = Number(v)
+    else if (f.type === 'datetime') out[f.name] = new Date(String(v)).toISOString() // waktu lokal -> UTC
     else if (f.type === 'email') out[f.name] = String(v).trim()
     else if (f.type === 'npwp') out[f.name] = npwpDigits(String(v)) || (f.required ? '' : null)
     else out[f.name] = v

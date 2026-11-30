@@ -12,6 +12,7 @@ import { BrandsPage, ProductGroupsPage, UnitsPage, UomGroupsPage } from './pages
 import { CompanyPage, CurrenciesPage, StoresPage, TaxGroupsPage, UsersPage, WarehousesPage } from './pages/org'
 import { ProductsPage } from './pages/products'
 import { PriceListsPage } from './pages/pricelists'
+import { PromotionHierarchyPage, PromotionsPage } from './pages/promotions'
 import { SettingsPage } from './pages/Settings'
 
 export function App() {
@@ -45,6 +46,8 @@ export function App() {
         <Route path="/product-groups" element={<ProductGroupsPage me={me} />} />
         <Route path="/products" element={<ProductsPage me={me} />} />
         <Route path="/price-lists" element={<PriceListsPage me={me} />} />
+        <Route path="/promotions" element={<PromotionsPage me={me} />} />
+        <Route path="/promotion-hierarchy" element={<PromotionHierarchyPage me={me} />} />
         <Route path="/brands" element={<BrandsPage me={me} />} />
         {allItems.map((i) => (
           <Route key={i.path} path={i.path} element={<ComingSoon title={i.label} />} />

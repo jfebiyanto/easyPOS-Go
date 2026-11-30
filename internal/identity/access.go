@@ -77,7 +77,7 @@ type Permission struct {
 var MenuRoutes = []string{
 	"admin.dashboard.index",
 	"admin.sales.index", "admin.sales-returns.index",
-	"admin.products.index", "admin.price-lists.index", "admin.customers.index", "admin.promotions.index",
+	"admin.products.index", "admin.price-lists.index", "admin.customers.index", "admin.promotions.index", "admin.promotion-hierarchy.edit",
 	"admin.stock-review.index", "admin.stock-adjustments.index", "admin.stock-transfer-shipments.index",
 	"admin.eod.index", "admin.numberings.index", "admin.settings-view.index", "admin.company.edit",
 	"admin.stores.index", "admin.warehouses.index", "admin.users.index", "admin.tax-groups.index", "admin.currencies.index",
