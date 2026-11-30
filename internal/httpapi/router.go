@@ -103,7 +103,7 @@ func New(d Deps) http.Handler {
 			org.Mount(binder, r)
 			catalog.Mount(binder, r, d.StorageDir)
 			promotion.Mount(binder, r)
-			partner.Mount(binder, r)
+			partner.Mount(binder, r, d.Loc)
 			r.With(s.route("admin.numberings.index")).Get("/numberings", s.getNumberings)
 			r.With(s.route("admin.numberings.update")).Put("/numberings", s.putNumberings)
 			r.With(s.route("admin.numberings.next")).Post("/numberings/{type}/next", s.nextNumber)

@@ -63,7 +63,7 @@ func TestCustomers(t *testing.T) {
 
 	d := data(t, e.want(e.do("POST", "/api/customers", owner, false, m{"name": "Budi", "customer_group_id": nil, "source": "sap"}), 201))
 	id := d["id"].(string)
-	if d["customer_group_id"] != grp || d["customer_group"].(m)["code"] != "UMUM" || d["code"] != nil || d["is_member"] != true || d["source"] != "manual" {
+	if d["customer_group_id"] != grp || d["customer_group"].(m)["code"] != "UMUM" || d["code"] != "CR000001" || d["is_member"] != true || d["source"] != "manual" {
 		t.Fatalf("default: %v", d)
 	}
 	var joined bool
@@ -71,8 +71,17 @@ func TestCustomers(t *testing.T) {
 	if !joined {
 		t.Fatal("joined_at harus terisi")
 	}
-	// tanpa kode dan telepon boleh lebih dari satu
-	e.want(e.do("POST", "/api/customers", owner, false, m{"name": "Cici"}), 201)
+	// kode otomatis berurutan, melewati yang sudah diisi manual, dan tidak terbuang saat validasi gagal
+	code := func(body m) any {
+		return data(t, e.want(e.do("POST", "/api/customers", owner, false, body), 201))["code"]
+	}
+	if got := code(m{"name": "Manual", "code": "CR000002"}); got != "CR000002" {
+		t.Fatalf("kode manual: %v", got)
+	}
+	e.want(e.do("POST", "/api/customers", owner, false, m{"name": "x", "email": "salah"}), 422)
+	if got := code(m{"name": "Cici", "code": ""}); got != "CR000003" { // tanpa telepon boleh lebih dari satu
+		t.Fatalf("kode otomatis: %v", got)
+	}
 	e.want(e.do("PUT", "/api/customers/"+id, owner, false, m{"code": "C1", "phone": "0811", "email": "budi@contoh.co.id"}), 200)
 
 	for field, body := range map[string]m{

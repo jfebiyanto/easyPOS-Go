@@ -535,15 +535,16 @@ func (e *Engine) Save(c *Ctx, r *Resource, in map[string]any, old Record) (strin
 	var id string
 	err = pgx.BeginFunc(c.Ctx, e.Pool, func(tx pgx.Tx) error {
 		tc := &Ctx{Ctx: c.Ctx, Q: tx, A: c.A, E: e}
-		cols, casts, args := e.writeCols(r, merged)
-		if r.BeforeWrite != nil {
-			extra, err := r.BeforeWrite(tc, merged, old, in)
-			if err != nil {
+		var extra map[string]any
+		if r.BeforeWrite != nil { // boleh mengubah merged, jadi dijalankan sebelum kolom dibaca
+			var err error
+			if extra, err = r.BeforeWrite(tc, merged, old, in); err != nil {
 				return err
 			}
-			for k, v := range extra {
-				cols, casts, args = append(cols, k), append(casts, ""), append(args, v)
-			}
+		}
+		cols, casts, args := e.writeCols(r, merged)
+		for k, v := range extra {
+			cols, casts, args = append(cols, k), append(casts, ""), append(args, v)
 		}
 		now := time.Now().UTC()
 		if old == nil {

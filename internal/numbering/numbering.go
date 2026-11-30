@@ -32,6 +32,7 @@ var Types = []Type{
 	{"purchase_order", "Purchase Order"},
 	{"purchase_receipt", "Purchase Receipt"},
 	{"purchase_return", "Purchase Return"},
+	{"customer", "Customer"},
 }
 
 var ResetPeriods = map[string]bool{"daily": true, "monthly": true, "yearly": true, "never": true}
@@ -48,6 +49,9 @@ func Known(t string) bool {
 }
 
 func defaultPrefix(t string) string {
+	if t == "customer" {
+		return "CR"
+	}
 	if t == "stock_counting" {
 		return "CNT" // keputusan Januar 25 Nov 2026
 	}
@@ -55,6 +59,16 @@ func defaultPrefix(t string) string {
 		t = t[:3]
 	}
 	return strings.ToUpper(t)
+}
+
+// defaults: konfigurasi awal sebuah tipe. Kode pelanggan: CR000001, tanpa pemisah dan tidak pernah reset.
+func defaults(typ string, id, companyID uuid.UUID, now time.Time) db.InsertNumberingIfMissingParams {
+	p := db.InsertNumberingIfMissingParams{ID: id, CompanyID: companyID, TransactionType: typ,
+		Prefix: defaultPrefix(typ), Padding: 4, Separator: "/", ResetPeriod: "monthly", CreatedAt: ts(now)}
+	if typ == "customer" {
+		p.Padding, p.Separator, p.ResetPeriod = 6, "", "never"
+	}
+	return p
 }
 
 func ts(t time.Time) sql.NullTime { return sql.NullTime{Time: t.UTC(), Valid: true} }
@@ -67,8 +81,7 @@ func EnsureAll(ctx context.Context, tx db.DBTX, companyID uuid.UUID, now time.Ti
 		if err != nil {
 			return err
 		}
-		if err := q.InsertNumberingIfMissing(ctx, db.InsertNumberingIfMissingParams{
-			ID: id, CompanyID: companyID, TransactionType: t.Key, Prefix: defaultPrefix(t.Key), CreatedAt: ts(now)}); err != nil {
+		if err := q.InsertNumberingIfMissing(ctx, defaults(t.Key, id, companyID, now)); err != nil {
 			return err
 		}
 	}
@@ -106,11 +119,7 @@ func Format(c db.NumberingConfig, number int64, now time.Time) string {
 		pad = 1
 	}
 	parts = append(parts, fmt.Sprintf("%0*d", pad, number))
-	sep := c.Separator
-	if sep == "" {
-		sep = "/"
-	}
-	return strings.Join(parts, sep)
+	return strings.Join(parts, c.Separator) // pemisah kosong = tanpa pemisah
 }
 
 // Next mengambil nomor berikutnya secara atomik (SELECT ... FOR UPDATE).
@@ -124,8 +133,7 @@ func Next(ctx context.Context, tx pgx.Tx, companyID uuid.UUID, typ string, now t
 	if err != nil {
 		return "", err
 	}
-	if err := q.InsertNumberingIfMissing(ctx, db.InsertNumberingIfMissingParams{
-		ID: id, CompanyID: companyID, TransactionType: typ, Prefix: defaultPrefix(typ), CreatedAt: ts(now)}); err != nil {
+	if err := q.InsertNumberingIfMissing(ctx, defaults(typ, id, companyID, now)); err != nil {
 		return "", err
 	}
 	c, err := q.GetNumberingForUpdate(ctx, db.GetNumberingForUpdateParams{CompanyID: companyID, TransactionType: typ})
