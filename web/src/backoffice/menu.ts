@@ -1,4 +1,4 @@
-import { Boxes, Building2, Coins, Store, UserCog, Warehouse, CalendarCheck, FileText, Hash, LayoutDashboard, Layers, ListOrdered, Percent, Receipt, Ruler, Scale, RotateCcw, Settings, ShoppingBag, Tags, Truck, Users, type LucideIcon } from 'lucide-react'
+import { Boxes, Building2, Coins, Store, UserCog, Warehouse, CalendarCheck, FileText, Hash, LayoutDashboard, Layers, ListOrdered, Percent, Receipt, Ruler, Scale, RotateCcw, Settings, ShoppingBag, Tags, Truck, Users, UsersRound, type LucideIcon } from 'lucide-react'
 
 export type MenuItem = { key: string; label: string; path: string; icon: LucideIcon }
 export type MenuGroup = { label: string; items: MenuItem[] }
@@ -17,7 +17,6 @@ export const menu: MenuGroup[] = [
     label: 'Katalog',
     items: [
       { key: 'admin.products.index', label: 'Produk', path: '/products', icon: ShoppingBag },
-      { key: 'admin.customers.index', label: 'Pelanggan', path: '/customers', icon: Users },
       { key: 'admin.groups.index', label: 'Grup Produk', path: '/product-groups', icon: Layers },
       { key: 'admin.brands.index', label: 'Merek', path: '/brands', icon: Tags },
       { key: 'admin.units.index', label: 'Satuan', path: '/units', icon: Ruler },
@@ -30,6 +29,13 @@ export const menu: MenuGroup[] = [
       { key: 'admin.price-lists.index', label: 'Daftar Harga', path: '/price-lists', icon: Tags },
       { key: 'admin.promotions.index', label: 'Promosi', path: '/promotions', icon: Percent },
       { key: 'admin.promotion-hierarchy.edit', label: 'Hierarki Promosi', path: '/promotion-hierarchy', icon: ListOrdered },
+    ],
+  },
+  {
+    label: 'Pelanggan',
+    items: [
+      { key: 'admin.customer-groups.index', label: 'Grup Pelanggan', path: '/customer-groups', icon: UsersRound },
+      { key: 'admin.customers.index', label: 'Pelanggan', path: '/customers', icon: Users },
     ],
   },
   {

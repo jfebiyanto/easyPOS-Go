@@ -66,6 +66,9 @@ export function utcToLocalInput(s: unknown): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
+/** URL daftar opsi dropdown; path boleh sudah membawa filter (?is_active=true). */
+export const optionsUrl = (path: string): string => `${path}${path.includes('?') ? '&' : '?'}per_page=100`
+
 /** Hanya digit NPWP (maks 16): inilah yang disimpan di database. */
 export const npwpDigits = (s: string): string => s.replace(/\D/g, '').slice(0, 16)
 

@@ -183,6 +183,18 @@ var Stores = crud.Resource{
 		crud.U("sales_price_list_id", "Price list penjualan", "price_lists").Virt(),
 	},
 	Expand: []crud.Expand{{Field: "warehouse_id", As: "warehouse", Table: "warehouses"}},
+	Validate: func(c *crud.Ctx, m, old crud.Record, _ map[string]any, errs validate.Errors) error {
+		cust := m["default_customer_id"]
+		if cust == nil || (old != nil && old["default_customer_id"] == cust) {
+			return nil
+		}
+		var ok bool // port StoreController: pelanggan default gerai = pelanggan retail, bukan member
+		err := c.Q.QueryRow(c.Ctx, "SELECT is_active AND NOT is_member FROM customers WHERE company_id=$1 AND id=$2::uuid", c.A.CompanyID, cust).Scan(&ok)
+		if err == nil && !ok {
+			errs.Add("default_customer_id", "Pelanggan default harus aktif dan bukan member.")
+		}
+		return err
+	},
 	AfterSave: func(c *crud.Ctx, id string, _, _ crud.Record, in map[string]any) error {
 		v, ok := in["sales_price_list_id"]
 		if !ok {

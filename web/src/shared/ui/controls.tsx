@@ -1,7 +1,7 @@
 import { useId, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../api'
-import { cleanMoney, emailError, formatNpwp, npwpError, tabNames, type FieldDef, type Opt, type Row, type Values } from './crudLogic'
+import { cleanMoney, emailError, formatNpwp, npwpError, optionsUrl, tabNames, type FieldDef, type Opt, type Row, type Values } from './crudLogic'
 
 export const inputCls =
   'w-full rounded-xl border border-border bg-surface-2 px-3 py-2 text-sm text-text disabled:opacity-60 aria-[invalid=true]:border-danger'
@@ -53,7 +53,7 @@ export function MoneyInput({ value, onChange, ...rest }: {
 
 // shortcut: hanya 100 opsi pertama (batas per_page API); ganti ke pencarian async bila data melebihi itu.
 export function useOptions(ref: NonNullable<FieldDef['ref']>, enabled = true): Opt[] {
-  const { data } = useQuery({ queryKey: ['options', ref.path], queryFn: () => api<{ data: Row[] }>(`${ref.path}?per_page=100`), staleTime: 30_000, enabled })
+  const { data } = useQuery({ queryKey: ['options', ref.path], queryFn: () => api<{ data: Row[] }>(optionsUrl(ref.path)), staleTime: 30_000, enabled })
   return (data?.data ?? []).map((r) => ({
     value: String(r[ref.value ?? 'id']),
     label: ref.label(r) + (r.is_active === false ? ' (nonaktif)' : ''),

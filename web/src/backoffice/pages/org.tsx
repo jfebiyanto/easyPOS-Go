@@ -115,7 +115,6 @@ const warehouses: CrudConfig = {
 export const WarehousesPage = ({ me }: { me: Me }) => <CrudPage me={me} cfg={warehouses} />
 
 /* ---------- Gerai ---------- */
-// Pelanggan default menyusul di F1.8 (resource-nya belum ada).
 const stores: CrudConfig = {
   title: 'Gerai', noun: 'gerai', path: '/api/stores', permKey: 'admin.stores.index',
   columns: [
@@ -132,6 +131,7 @@ const stores: CrudConfig = {
     { name: 'currency', label: 'Mata uang', type: 'select', required: true, ref: { path: '/api/currencies', value: 'code', label: (r) => `${r.code} · ${r.symbol}` } },
     { name: 'sales_price_list_id', label: 'Price list penjualan', type: 'select', ref: { path: '/api/price-lists', label: (r) => `${r.code} · ${r.name}` }, hint: 'Harga yang dipakai kasir di gerai ini.' },
     { name: 'purchase_price_list_id', label: 'Price list pembelian', type: 'select', ref: { path: '/api/price-lists', label: (r) => `${r.code} · ${r.name}` } },
+    { name: 'default_customer_id', label: 'Pelanggan default', type: 'select', ref: { path: '/api/customers?is_member=false&is_active=true', label: (r) => (r.code ? `${r.code} · ${r.name}` : r.name) }, hint: 'Hanya pelanggan aktif yang bukan member.' },
     { name: 'ppn_enabled', label: 'PPN aktif', type: 'switch' },
     { name: 'ppn_rate', label: 'Tarif PPN (%)', type: 'money', default: '11.00', showWhen: (v) => v.ppn_enabled === true },
     { name: 'opening_float', label: 'Modal awal kas', type: 'money', default: '0.00' },

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '../api'
-import { buildPayload, cleanMoney, conversionText, emailError, fieldErrors, formatDecimal, formatNpwp, initialValues, nextSort, npwpDigits, npwpError, type FieldDef } from './crudLogic'
+import { buildPayload, cleanMoney, conversionText, emailError, fieldErrors, formatDecimal, formatNpwp, initialValues, nextSort, npwpDigits, npwpError, optionsUrl, type FieldDef } from './crudLogic'
 
 const fields: FieldDef[] = [
   { name: 'code', label: 'Kode', type: 'text', required: true },
@@ -112,5 +112,12 @@ describe('email', () => {
   it('wajib ada @ dan domain bertitik; kosong lolos', () => {
     for (const ok of ['a@b.co', 'nama.x+y@toko.co.id', '']) expect(emailError(ok)).toBe('')
     for (const bad of ['abc', 'a@b', 'a@.com', 'a@b.', '@b.com', 'a b@c.com', 'a@@b.com']) expect(emailError(bad)).toBe('Format email tidak valid.')
+  })
+})
+
+describe('optionsUrl', () => {
+  it('menambah per_page tanpa merusak filter di path', () => {
+    expect(optionsUrl('/api/units')).toBe('/api/units?per_page=100')
+    expect(optionsUrl('/api/customers?is_member=false')).toBe('/api/customers?is_member=false&per_page=100')
   })
 })
