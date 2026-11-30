@@ -10,7 +10,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/jfebiyanto/easyPOS-Go/internal/crud"
-	"github.com/jfebiyanto/easyPOS-Go/internal/numbering"
 	"github.com/jfebiyanto/easyPOS-Go/internal/platform/validate"
 )
 
@@ -77,6 +76,7 @@ var Customers = crud.Resource{
 	Path: "customers", Table: "customers", Entity: "customer", Noun: "Pelanggan", Key: "admin.customers", Show: true,
 	Search: []string{"code", "name", "phone"}, Order: "lower(t.name)", Filters: []string{"customer_group_id", "is_member"},
 	Fields: []crud.Field{
+		// Kode diisi manual oleh user (atau dari impor SAP di fase 2); sengaja tidak dibuat otomatis.
 		crud.S("code", "Kode", 30).Uniq(),
 		crud.S("name", "Nama", 150).Req(),
 		crud.S("phone", "Telepon", 30).Uniq(),
@@ -112,44 +112,17 @@ var Customers = crud.Resource{
 		}
 		return guardSAP(m, old, "code", "name", "phone", "email", "address", "customer_group_id", "is_active")
 	},
-	CanDelete: func(_ *crud.Ctx, r crud.Record) (string, error) { return noDeleteSAP(r), nil },
-}
-
-// nextCode mengambil nomor pelanggan berikutnya, melewati kode yang sudah dipakai (diisi manual).
-// Counter ikut transaksi simpan, jadi nomor tidak hilang bila simpan gagal.
-func nextCode(c *crud.Ctx, now time.Time) (string, error) {
-	tx, ok := c.Q.(pgx.Tx)
-	if !ok {
-		return "", errors.New("partner: nextCode butuh transaksi")
-	}
-	for {
-		code, err := numbering.Next(c.Ctx, tx, c.A.CompanyID, "customer", now)
-		if err != nil {
-			return "", err
-		}
-		var used bool
-		if err := tx.QueryRow(c.Ctx, "SELECT EXISTS(SELECT 1 FROM customers WHERE company_id=$1 AND code=$2)", c.A.CompanyID, code).Scan(&used); err != nil || !used {
-			return code, err
-		}
-	}
-}
-
-// Mount memasang CRUD grup pelanggan dan pelanggan. loc = zona waktu penomoran.
-func Mount(b *crud.Binder, r chi.Router, loc *time.Location) {
-	b.Mount(r, &CustomerGroups)
-	customers := Customers
-	customers.BeforeWrite = func(c *crud.Ctx, m, old crud.Record, _ map[string]any) (map[string]any, error) {
+	BeforeWrite: func(_ *crud.Ctx, _, old crud.Record, _ map[string]any) (map[string]any, error) {
 		if old != nil {
 			return nil, nil
 		}
-		if m["code"] == nil {
-			code, err := nextCode(c, time.Now().In(loc))
-			if err != nil {
-				return nil, err
-			}
-			m["code"] = code
-		}
 		return map[string]any{"joined_at": time.Now().UTC()}, nil
-	}
-	b.Mount(r, &customers)
+	},
+	CanDelete: func(_ *crud.Ctx, r crud.Record) (string, error) { return noDeleteSAP(r), nil },
+}
+
+// Mount memasang CRUD grup pelanggan dan pelanggan.
+func Mount(b *crud.Binder, r chi.Router) {
+	b.Mount(r, &CustomerGroups)
+	b.Mount(r, &Customers)
 }

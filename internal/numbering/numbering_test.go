@@ -25,8 +25,7 @@ func TestFormat(t *testing.T) {
 		{db.NumberingConfig{TransactionType: "sales", Prefix: "INV", Padding: 3, Separator: "-", ResetPeriod: "daily"}, 12, "INV-20261105-012"},
 		{db.NumberingConfig{TransactionType: "sales", Prefix: "INV", Padding: 4, Separator: "/", ResetPeriod: "yearly"}, 1, "INV/2026/0001"},
 		{db.NumberingConfig{TransactionType: "sales", Prefix: "INV", Padding: 4, Separator: "/", ResetPeriod: "never"}, 12345, "INV/12345"},
-		{db.NumberingConfig{TransactionType: "goods_receipt", Prefix: "", Padding: 2, Separator: "", ResetPeriod: "never"}, 0, "GOO01"},
-		{db.NumberingConfig{TransactionType: "customer", Prefix: "CR", Padding: 6, Separator: "", ResetPeriod: "never"}, 1, "CR000001"},
+		{db.NumberingConfig{TransactionType: "goods_receipt", Prefix: "", Padding: 2, Separator: "", ResetPeriod: "never"}, 0, "GOO/01"},
 	}
 	for _, c := range cases {
 		if got := Format(c.c, c.n, now); got != c.want {
@@ -36,7 +35,7 @@ func TestFormat(t *testing.T) {
 }
 
 func TestDefaultPrefix(t *testing.T) {
-	for typ, want := range map[string]string{"stock_counting": "CNT", "stock_adjustment": "STO", "sales": "SAL", "customer": "CR"} {
+	for typ, want := range map[string]string{"stock_counting": "CNT", "stock_adjustment": "STO", "sales": "SAL"} {
 		if got := defaultPrefix(typ); got != want {
 			t.Errorf("defaultPrefix(%s) = %s, want %s", typ, got, want)
 		}

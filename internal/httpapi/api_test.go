@@ -357,7 +357,7 @@ func TestNumberingsOwnerOnly(t *testing.T) {
 		t.Fatalf("manager next: %d", r.Code)
 	}
 	r := e.do("GET", "/api/numberings", owner, false, nil)
-	if r.Code != 200 || len(r.Body["numberings"].([]any)) != 14 {
+	if r.Code != 200 || len(r.Body["numberings"].([]any)) != 13 {
 		t.Fatalf("owner list: %d %v", r.Code, r.Body)
 	}
 	body := map[string]any{"items": []map[string]any{{"transaction_type": "sales", "prefix": "INV", "padding": 5, "separator": "-", "reset_period": "never"}}}

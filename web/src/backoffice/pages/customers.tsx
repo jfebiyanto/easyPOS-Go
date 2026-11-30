@@ -41,7 +41,7 @@ const customers: CrudConfig = {
   ],
   fields: [
     { name: 'name', label: 'Nama', type: 'text', required: true, maxLength: 150 },
-    { name: 'code', label: 'Kode', type: 'text', maxLength: 30, hint: 'Saat tambah, kosong = otomatis (CR000001). Format diatur di Penomoran.' },
+    { name: 'code', label: 'Kode', type: 'text', maxLength: 30, hint: 'Opsional.' },
     { name: 'phone', label: 'Telepon', type: 'text', maxLength: 30 },
     { name: 'email', label: 'Email', type: 'email', maxLength: 150 },
     { name: 'customer_group_id', label: 'Grup pelanggan', type: 'select', ref: groupRef, hint: 'Saat tambah, kosong = grup default.' },
