@@ -21,6 +21,7 @@ import (
 	"github.com/jfebiyanto/easyPOS-Go/internal/identity"
 	"github.com/jfebiyanto/easyPOS-Go/internal/org"
 	"github.com/jfebiyanto/easyPOS-Go/internal/partner"
+	"github.com/jfebiyanto/easyPOS-Go/internal/payment"
 	"github.com/jfebiyanto/easyPOS-Go/internal/platform/httpx"
 	"github.com/jfebiyanto/easyPOS-Go/internal/platform/storage"
 	"github.com/jfebiyanto/easyPOS-Go/internal/promotion"
@@ -104,6 +105,7 @@ func New(d Deps) http.Handler {
 			catalog.Mount(binder, r, d.StorageDir)
 			promotion.Mount(binder, r)
 			partner.Mount(binder, r)
+			payment.Mount(binder, r, d.StorageDir)
 			r.With(s.route("admin.numberings.index")).Get("/numberings", s.getNumberings)
 			r.With(s.route("admin.numberings.update")).Put("/numberings", s.putNumberings)
 			r.With(s.route("admin.numberings.next")).Post("/numberings/{type}/next", s.nextNumber)

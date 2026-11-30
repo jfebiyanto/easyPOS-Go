@@ -80,7 +80,7 @@ var MenuRoutes = []string{
 	"admin.products.index", "admin.price-lists.index", "admin.customers.index", "admin.customer-groups.index", "admin.promotions.index", "admin.promotion-hierarchy.edit",
 	"admin.stock-review.index", "admin.stock-adjustments.index", "admin.stock-transfer-shipments.index",
 	"admin.eod.index", "admin.numberings.index", "admin.settings-view.index", "admin.company.edit",
-	"admin.stores.index", "admin.warehouses.index", "admin.users.index", "admin.tax-groups.index", "admin.currencies.index",
+	"admin.stores.index", "admin.warehouses.index", "admin.users.index", "admin.tax-groups.index", "admin.currencies.index", "admin.credit-cards.index", "admin.payment-types.index",
 	"admin.units.index", "admin.uom-groups.index", "admin.groups.index", "admin.brands.index",
 }
 

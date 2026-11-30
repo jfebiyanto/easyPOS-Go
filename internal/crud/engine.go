@@ -73,7 +73,8 @@ type Resource struct {
 	AfterSave   func(c *Ctx, id string, merged, old Record, in map[string]any) error
 	Locked      func(c *Ctx, rec Record) string
 	CanDelete   func(c *Ctx, rec Record) (string, error)
-	AfterDelete func(c *Ctx, rec Record) // setelah commit, best-effort (mis. hapus file)
+	AfterDelete func(c *Ctx, rec Record)         // setelah commit, best-effort (mis. hapus file)
+	AfterUpdate func(c *Ctx, merged, old Record) // setelah commit ubah, best-effort
 	Decorate    func(c *Ctx, recs []Record, detail bool) error
 }
 
@@ -588,6 +589,9 @@ func (e *Engine) Save(c *Ctx, r *Resource, in map[string]any, old Record) (strin
 			Action: r.Entity + "." + verb, SubjectType: r.Entity, SubjectID: uuid.MustParse(id),
 			Description: fmt.Sprintf("%s %s: %v", r.Noun, verb, merged[displayField(r)]), Properties: e.diff(r, old, merged)})
 	})
+	if err == nil && old != nil && r.AfterUpdate != nil {
+		r.AfterUpdate(c, merged, old)
+	}
 	return id, mapPgErr(err)
 }
 

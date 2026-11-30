@@ -1,4 +1,4 @@
-import { Boxes, Building2, Coins, Store, UserCog, Warehouse, CalendarCheck, FileText, Hash, LayoutDashboard, Layers, ListOrdered, Percent, Receipt, Ruler, Scale, RotateCcw, Settings, ShoppingBag, Tags, Truck, Users, UsersRound, type LucideIcon } from 'lucide-react'
+import { Boxes, Building2, Coins, CreditCard, Wallet, Store, UserCog, Warehouse, CalendarCheck, FileText, Hash, LayoutDashboard, Layers, ListOrdered, Percent, Receipt, Ruler, Scale, RotateCcw, Settings, ShoppingBag, Tags, Truck, Users, UsersRound, type LucideIcon } from 'lucide-react'
 
 export type MenuItem = { key: string; label: string; path: string; icon: LucideIcon }
 export type MenuGroup = { label: string; items: MenuItem[] }
@@ -60,6 +60,8 @@ export const menu: MenuGroup[] = [
     items: [
       { key: 'admin.tax-groups.index', label: 'Grup Pajak', path: '/tax-groups', icon: Percent },
       { key: 'admin.currencies.index', label: 'Mata Uang', path: '/currencies', icon: Coins },
+      { key: 'admin.credit-cards.index', label: 'Kartu Kredit', path: '/credit-cards', icon: CreditCard },
+      { key: 'admin.payment-types.index', label: 'Tipe Pembayaran', path: '/payment-types', icon: Wallet },
     ],
   },
   {

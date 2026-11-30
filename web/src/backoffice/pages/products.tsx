@@ -1,11 +1,10 @@
-import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ImagePlus, Package, Plus, Trash2 } from 'lucide-react'
-import { api, ApiError, type Me } from '../../shared/api'
+import { Package, Plus, Trash2 } from 'lucide-react'
+import { api, type Me } from '../../shared/api'
 import { FormField, Select, useOptions } from '../../shared/ui/controls'
 import { ActiveBadge, CrudPage, type CrudConfig } from '../../shared/ui/CrudPage'
 import { formatDecimal, type CustomCtx, type FieldDef, type Opt, type Row } from '../../shared/ui/crudLogic'
-import { useToast } from '../../shared/ui/overlays'
+import { ImageUpload } from '../../shared/ui/ImageUpload'
 import { allowedUnitIds, barcodeRows, newBarcodeRow, type BarcodeRow } from './productLogic'
 
 const codeName = (r: Row) => `${r.code} · ${r.name}`
@@ -92,47 +91,8 @@ function BarcodesEditor({ values, set, errors, disabled }: CustomCtx) {
 }
 
 function ImageField({ record, disabled, refresh }: CustomCtx) {
-  const toast = useToast()
-  const input = useRef<HTMLInputElement>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
   if (!record) return <p className="text-sm text-muted">Simpan produk dulu, lalu unggah gambarnya di sini.</p>
-  const id = record.id
-  async function upload(file: File) {
-    setBusy(true); setError('')
-    const body = new FormData()
-    body.append('image', file)
-    try { await api(`/api/products/${id}/image`, { method: 'POST', body }); toast('Gambar diunggah.'); refresh() }
-    catch (e) { setError(e instanceof ApiError ? (e.errors.image?.[0] ?? e.message) : 'Gagal mengunggah.') }
-    finally { setBusy(false); if (input.current) input.current.value = '' }
-  }
-  async function remove() {
-    setBusy(true); setError('')
-    try { await api(`/api/products/${id}/image`, { method: 'DELETE' }); toast('Gambar dihapus.'); refresh() }
-    catch (e) { setError(e instanceof Error ? e.message : 'Gagal menghapus.') }
-    finally { setBusy(false) }
-  }
-  return (
-    <div>
-      <div className="flex size-48 items-center justify-center overflow-hidden rounded-2xl border border-border bg-surface-2">
-        {record.image_url ? <img src={record.image_url} alt={`Gambar ${record.name}`} className="size-full object-cover" /> : <Package size={48} aria-hidden="true" className="text-muted" />}
-      </div>
-      <p className="mt-2 text-xs text-muted">JPG, PNG, atau WebP, maksimal 2 MB.</p>
-      {error && <p role="alert" className="mt-2 text-sm text-danger">{error}</p>}
-      {!disabled && (
-        <div className="mt-3 flex gap-2">
-          <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" aria-label="Pilih file gambar"
-            onChange={(e) => { const f = e.target.files?.[0]; if (f) void upload(f) }} />
-          <button type="button" disabled={busy} onClick={() => input.current?.click()} className="flex items-center gap-2 rounded-xl border border-border px-3 py-2 text-sm hover:bg-surface-2 disabled:opacity-60">
-            <ImagePlus size={16} aria-hidden="true" /> {record.image_url ? 'Ganti gambar' : 'Unggah gambar'}
-          </button>
-          {record.image_url && (
-            <button type="button" disabled={busy} onClick={() => void remove()} className="rounded-xl border border-border px-3 py-2 text-sm text-danger hover:bg-surface-2 disabled:opacity-60">Hapus gambar</button>
-          )}
-        </div>
-      )}
-    </div>
-  )
+  return <ImageUpload endpoint={`/api/products/${record.id}/image`} url={record.image_url} alt={`Gambar ${record.name}`} icon={Package} disabled={disabled} refresh={refresh} />
 }
 
 export const productFields: FieldDef[] = [

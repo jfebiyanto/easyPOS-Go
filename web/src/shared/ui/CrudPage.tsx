@@ -23,6 +23,8 @@ export type CrudConfig = {
   canDelete?: (r: Row) => boolean
   /** Baris yang hanya bisa dilihat (mis. data dari SAP): tanpa Simpan dan Hapus. */
   locked?: (r: Row) => boolean
+  /** Sembunyikan filter status untuk data tanpa kolom is_active. */
+  noStatusFilter?: boolean
   /** Filter tambahan di toolbar (dikirim sebagai query ?name=value). */
   filters?: Filter[]
   /** Drawer lebar + formulir 2 kolom. Default: otomatis bila field lebih dari 4. */
@@ -100,14 +102,16 @@ export function CrudPage({ me, cfg }: { me: Me; cfg: CrudConfig }) {
           <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={cfg.searchHint ?? 'Cari kode atau nama'}
             className="w-64 rounded-xl border border-border bg-surface-2 py-2 pl-9 pr-3 text-sm text-text" />
         </label>
-        <label>
-          <span className="sr-only">Status</span>
-          <select value={active} onChange={(e) => { setActive(e.target.value); setPage(1) }} className="rounded-xl border border-border bg-surface-2 px-3 py-2 text-sm text-text">
-            <option value="">Semua status</option>
-            <option value="true">Aktif</option>
-            <option value="false">Nonaktif</option>
-          </select>
-        </label>
+        {!cfg.noStatusFilter && (
+          <label>
+            <span className="sr-only">Status</span>
+            <select value={active} onChange={(e) => { setActive(e.target.value); setPage(1) }} className="rounded-xl border border-border bg-surface-2 px-3 py-2 text-sm text-text">
+              <option value="">Semua status</option>
+              <option value="true">Aktif</option>
+              <option value="false">Nonaktif</option>
+            </select>
+          </label>
+        )}
         {cfg.filters?.map((f) => <FilterSelect key={f.name} f={f} value={flt[f.name] ?? ''} onChange={(v) => { setFlt({ ...flt, [f.name]: v }); setPage(1) }} />)}
         {canWrite && (
           <button type="button" onClick={() => setEditing('new')} className="flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-medium text-on-primary hover:bg-primary-hover">

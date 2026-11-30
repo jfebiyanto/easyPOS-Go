@@ -10,6 +10,7 @@ import { Dashboard } from './pages/Dashboard'
 import { NumberingsPage } from './pages/Numberings'
 import { BrandsPage, ProductGroupsPage, UnitsPage, UomGroupsPage } from './pages/catalog'
 import { CustomerGroupsPage, CustomersPage } from './pages/customers'
+import { CreditCardsPage, PaymentTypesPage } from './pages/payments'
 import { CompanyPage, CurrenciesPage, StoresPage, TaxGroupsPage, UsersPage, WarehousesPage } from './pages/org'
 import { ProductsPage } from './pages/products'
 import { PriceListsPage } from './pages/pricelists'
@@ -51,6 +52,8 @@ export function App() {
         <Route path="/promotion-hierarchy" element={<PromotionHierarchyPage me={me} />} />
         <Route path="/customer-groups" element={<CustomerGroupsPage me={me} />} />
         <Route path="/customers" element={<CustomersPage me={me} />} />
+        <Route path="/credit-cards" element={<CreditCardsPage me={me} />} />
+        <Route path="/payment-types" element={<PaymentTypesPage me={me} />} />
         <Route path="/brands" element={<BrandsPage me={me} />} />
         {allItems.map((i) => (
           <Route key={i.path} path={i.path} element={<ComingSoon title={i.label} />} />

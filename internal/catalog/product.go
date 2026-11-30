@@ -3,10 +3,7 @@ package catalog
 import (
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -21,8 +18,6 @@ import (
 	"github.com/jfebiyanto/easyPOS-Go/internal/platform/validate"
 	"github.com/jfebiyanto/easyPOS-Go/internal/uom"
 )
-
-const maxImageBytes = 2 << 20
 
 // Products: master produk. Barcode alternatif (product_barcodes) dikirim sebagai `barcodes` (replace-set).
 var Products = crud.Resource{
@@ -421,8 +416,6 @@ WHERE b.company_id=$1 AND b.code=$2`, c.A.CompanyID, code).Scan(&pid, &unit, &gr
 
 // ---- rute ----
 
-var imageTypes = map[string]string{"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
-
 // MountProducts memasang CRUD produk, lookup barcode, dan unggah/hapus gambar (disimpan di storageDir).
 func MountProducts(b *crud.Binder, r chi.Router, storageDir string) {
 	res := Products
@@ -460,32 +453,11 @@ func MountProducts(b *crud.Binder, r chi.Router, storageDir string) {
 			crud.WriteErr(w, err)
 			return
 		}
-		bad := func(msg string) { crud.WriteErr(w, crud.Invalid(validate.Errors{"image": {msg}})) }
-		req.Body = http.MaxBytesReader(w, req.Body, maxImageBytes+(64<<10))
-		file, _, err := req.FormFile("image")
+		rel, invalid, err := storage.SaveImage(w, req, storageDir, "products")
+		if invalid != "" {
+			err = crud.Invalid(validate.Errors{"image": {invalid}})
+		}
 		if err != nil {
-			bad("Pilih file gambar (JPG, PNG, atau WebP, maksimal 2 MB).")
-			return
-		}
-		defer file.Close()
-		data, err := io.ReadAll(io.LimitReader(file, maxImageBytes+1))
-		if err != nil || len(data) > maxImageBytes {
-			bad("Ukuran gambar maksimal 2 MB.")
-			return
-		}
-		ext, ok := imageTypes[http.DetectContentType(data)] // tipe dari isi file, bukan nama/header klien
-		if !ok {
-			bad("Hanya JPG, PNG, atau WebP.")
-			return
-		}
-		n, _ := uuid.NewV7()
-		rel := "products/" + n.String() + "." + ext
-		full, _ := storage.Join(storageDir, rel)
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			crud.WriteErr(w, err)
-			return
-		}
-		if err := os.WriteFile(full, data, 0o644); err != nil {
 			crud.WriteErr(w, err)
 			return
 		}
