@@ -1,4 +1,4 @@
-// Perintah easypos: serve, migrate, create-owner, version.
+// Perintah easypos: serve, migrate, create-owner, seed-demo, version.
 package main
 
 import (
@@ -26,6 +26,7 @@ import (
 	"github.com/jfebiyanto/easyPOS-Go/internal/numbering"
 	"github.com/jfebiyanto/easyPOS-Go/internal/platform/config"
 	"github.com/jfebiyanto/easyPOS-Go/internal/platform/database"
+	"github.com/jfebiyanto/easyPOS-Go/internal/seed"
 	"github.com/jfebiyanto/easyPOS-Go/web"
 )
 
@@ -33,7 +34,7 @@ var version = "0.1.0-fase0"
 
 func main() {
 	root := &cobra.Command{Use: "easypos", SilenceUsage: true}
-	root.AddCommand(serveCmd(), migrateCmd(), createOwnerCmd(),
+	root.AddCommand(serveCmd(), migrateCmd(), createOwnerCmd(), seedDemoCmd(),
 		&cobra.Command{Use: "version", Run: func(*cobra.Command, []string) { fmt.Println("easypos", version) }})
 	if err := root.Execute(); err != nil {
 		os.Exit(1)
@@ -117,6 +118,24 @@ func migrateCmd() *cobra.Command {
 		})},
 	)
 	return c
+}
+
+func seedDemoCmd() *cobra.Command {
+	return &cobra.Command{Use: "seed-demo", Short: "Isi data contoh (hanya EASYPOS_ENV=dev)", RunE: func(cmd *cobra.Command, _ []string) error {
+		cfg, err := config.Load()
+		if err != nil {
+			return err
+		}
+		if cfg.Env != "dev" {
+			return errors.New("seed-demo hanya boleh dijalankan dengan EASYPOS_ENV=dev")
+		}
+		pool, err := database.Connect(cmd.Context(), cfg.DatabaseURL)
+		if err != nil {
+			return err
+		}
+		defer pool.Close()
+		return seed.Demo(cmd.Context(), pool, cmd.OutOrStdout())
+	}}
 }
 
 func createOwnerCmd() *cobra.Command {
