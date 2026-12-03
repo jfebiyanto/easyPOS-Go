@@ -85,7 +85,7 @@ function LinesEditor({ values, set, errors, disabled }: CustomCtx) {
   )
 }
 
-const uomGroups: CrudConfig = {
+export const uomGroups: CrudConfig = {
   title: 'UoM Group', noun: 'UoM group', path: '/api/uom-groups', permKey: 'admin.uom-groups.index',
   columns: [
     { key: 'code', label: 'Kode' }, { key: 'name', label: 'Nama' },
