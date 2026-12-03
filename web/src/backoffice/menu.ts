@@ -1,4 +1,4 @@
-import { Boxes, Building2, Cable, Coins, CreditCard, Wallet, Store, UserCog, Warehouse, CalendarCheck, FileText, Hash, LayoutDashboard, Layers, ListOrdered, Percent, Receipt, Ruler, Scale, RotateCcw, Settings, ShoppingBag, Tags, Truck, Users, UsersRound, type LucideIcon } from 'lucide-react'
+import { Boxes, Building2, Cable, Coins, CreditCard, DownloadCloud, Wallet, Store, UserCog, Warehouse, CalendarCheck, FileText, Hash, LayoutDashboard, Layers, ListOrdered, Percent, Receipt, Ruler, Scale, RotateCcw, Settings, ShoppingBag, Tags, Truck, Users, UsersRound, type LucideIcon } from 'lucide-react'
 
 export type MenuItem = { key: string; label: string; path: string; icon: LucideIcon }
 export type MenuGroup = { label: string; items: MenuItem[] }
@@ -64,7 +64,13 @@ export const menu: MenuGroup[] = [
       { key: 'admin.payment-types.index', label: 'Tipe Pembayaran', path: '/payment-types', icon: Wallet },
     ],
   },
-  { label: 'SAP B1', items: [{ key: 'admin.company.update-sap', label: 'Konfigurasi SAP', path: '/sap/config', icon: Cable }] },
+  {
+    label: 'SAP B1',
+    items: [
+      { key: 'admin.company.update-sap', label: 'Konfigurasi SAP', path: '/sap/config', icon: Cable },
+      { key: 'admin.sap-import.index', label: 'Impor Data', path: '/sap/import', icon: DownloadCloud },
+    ],
+  },
   {
     label: 'Sistem',
     items: [

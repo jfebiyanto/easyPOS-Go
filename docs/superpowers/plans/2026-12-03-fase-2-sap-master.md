@@ -49,10 +49,11 @@
 **Interfaces:** `Importer.Run(ctx, runID uuid.UUID) error`; `StartWorker(ctx, pool, key, log)`; `GET /api/sap/runs`, `POST /api/sap/runs {mode}`, `POST /api/sap/runs/cancel` (`admin.sap-import.*`).
 Pemetaan: `SapImportService` + T2.2. Satu run aktif dijamin indeks unik parsial (migration baru).
 
-- [ ] Tes per objek, ulang setelah gagal, batal, dua start bersamaan, restart server. Implementasi. UI. Commit.
+- [x] Tes per objek, ulang setelah gagal, batal, dua start bersamaan, restart server. Implementasi. UI. Commit.
 
 ### Task 3: Sinkronisasi berkala (T2.3)
 - [ ] Tes: delta tanpa perubahan tidak menulis; watermark hanya saat sukses; interval; pelanggan manual tidak ditimpa. Implementasi di worker + `PUT /api/sap/sync-settings`. Commit.
+- Catatan dari task 2: delta memakai `upsert`; `manage_by` jangan diubah bila produk punya batch/serial/stok; harga price list perlu jalur update; run delta ikut `mode` di `POST /api/sap/runs`.
 
 ### Task 4: Diskon SAP (T2.4)
 - [ ] Tes: tingkat harga, relasi grup, tanggal zona waktu, baris tak didukung, nonaktif saat hilang. Implementasi + halaman Promosi. Commit.

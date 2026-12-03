@@ -16,6 +16,7 @@ import { ProductsPage } from './pages/products'
 import { PriceListsPage } from './pages/pricelists'
 import { PromotionHierarchyPage, PromotionsPage } from './pages/promotions'
 import { SapConfigPage } from './pages/sap'
+import { SapImportPage } from './pages/sapImport'
 import { SettingsPage } from './pages/Settings'
 
 export function App() {
@@ -38,6 +39,7 @@ export function App() {
         <Route path="/" element={<Dashboard me={me} />} />
         <Route path="/settings" element={<SettingsPage me={me} />} />
         <Route path="/sap/config" element={<SapConfigPage me={me} />} />
+        <Route path="/sap/import" element={<SapImportPage me={me} />} />
         <Route path="/numberings" element={<NumberingsPage me={me} />} />
         <Route path="/company" element={<CompanyPage me={me} />} />
         <Route path="/stores" element={<StoresPage me={me} />} />

@@ -9,6 +9,7 @@ import (
 
 	"github.com/jfebiyanto/easyPOS-Go/internal/identity"
 	"github.com/jfebiyanto/easyPOS-Go/internal/platform/httpx"
+	"github.com/jfebiyanto/easyPOS-Go/internal/sap"
 	"github.com/jfebiyanto/easyPOS-Go/internal/settings"
 )
 
@@ -35,6 +36,13 @@ func (s *server) buildMe(r *http.Request, sess *identity.Session) (meResponse, e
 	m := meResponse{ID: u.ID, Name: u.Name, Username: u.Username, Role: u.Role, ActiveStore: sess.ActiveStore,
 		Company: co, Permissions: identity.Permissions(u.Role), Locked: sess.Locked,
 		IdleLockMin: int(settings.IdleLock(r.Context(), s.Pool, u.CompanyID) / time.Minute)}
+	// menu Impor Data hanya muncul bila integrasi aktif dan konfigurasinya lengkap
+	if p := m.Permissions["admin.sap-import.index"]; p.Visible {
+		if p.Visible, err = sap.Active(r.Context(), s.Pool, u.CompanyID); err != nil {
+			return meResponse{}, err
+		}
+		m.Permissions["admin.sap-import.index"] = p
+	}
 	if u.Email.Valid {
 		m.Email = &u.Email.String
 	}

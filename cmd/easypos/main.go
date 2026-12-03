@@ -27,6 +27,7 @@ import (
 	"github.com/jfebiyanto/easyPOS-Go/internal/platform/config"
 	"github.com/jfebiyanto/easyPOS-Go/internal/platform/database"
 	"github.com/jfebiyanto/easyPOS-Go/internal/platform/secret"
+	"github.com/jfebiyanto/easyPOS-Go/internal/sap"
 	"github.com/jfebiyanto/easyPOS-Go/internal/seed"
 	"github.com/jfebiyanto/easyPOS-Go/web"
 )
@@ -64,8 +65,10 @@ func serveCmd() *cobra.Command {
 			return err
 		}
 		log := slog.Default()
+		sapWorker := sap.StartWorker(ctx, pool, key, log)
+		defer func() { stop(); sapWorker.Wait() }() // sebelum pool ditutup
 		srv := &http.Server{Addr: cfg.HTTPAddr, ReadHeaderTimeout: 10 * time.Second, Handler: httpapi.New(httpapi.Deps{
-			Pool: pool, Identity: identity.New(pool), Log: log, Loc: cfg.Location(), CookieSecure: cfg.CookieSecure, Web: dist, StorageDir: cfg.StorageDir, SecretKey: key})}
+			Pool: pool, Identity: identity.New(pool), Log: log, Loc: cfg.Location(), CookieSecure: cfg.CookieSecure, Web: dist, StorageDir: cfg.StorageDir, SecretKey: key, SapWake: sapWorker.Wake})}
 		go func() {
 			<-ctx.Done()
 			sctx, c := context.WithTimeout(context.Background(), 10*time.Second)

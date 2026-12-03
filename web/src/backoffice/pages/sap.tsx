@@ -36,7 +36,7 @@ export function SapConfigPage({ me }: { me: Me }) {
 
   const save = useMutation({
     mutationFn: () => api<{ data: SapConfig }>('/api/sap/config', { method: 'PUT', body: payload(form!, account) }),
-    onSuccess: (r) => { qc.setQueryData(['sap-config'], r); setForm(toForm(r.data)); setEditing(false); close(); setErrors({}); toast('Konfigurasi SAP B1 disimpan.') },
+    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ['me'] }); qc.setQueryData(['sap-config'], r); setForm(toForm(r.data)); setEditing(false); close(); setErrors({}); toast('Konfigurasi SAP B1 disimpan.') },
     // kesalahan selain password akun ditampilkan di form, jadi dialog ditutup
     onError: (e) => { fail(e); if (!fieldErrors(e).current_password) close() },
   })

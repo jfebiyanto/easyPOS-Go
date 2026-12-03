@@ -45,6 +45,7 @@ type Deps struct {
 	Web          WebFS
 	StorageDir   string // akar file unggahan; kosong = ./storage
 	SecretKey    []byte // enkripsi password SAP; nil = belum diatur
+	SapWake      func() // membangunkan pekerja impor SAP
 }
 
 type server struct{ Deps }
@@ -108,7 +109,7 @@ func New(d Deps) http.Handler {
 			promotion.Mount(binder, r)
 			partner.Mount(binder, r)
 			payment.Mount(binder, r, d.StorageDir)
-			sap.Mount(binder, r, d.SecretKey)
+			sap.Mount(binder, r, d.SecretKey, d.SapWake)
 			r.With(s.route("admin.numberings.index")).Get("/numberings", s.getNumberings)
 			r.With(s.route("admin.numberings.update")).Put("/numberings", s.putNumberings)
 			r.With(s.route("admin.numberings.next")).Post("/numberings/{type}/next", s.nextNumber)

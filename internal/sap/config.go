@@ -163,15 +163,19 @@ var errTooMany = &crud.APIError{Status: http.StatusTooManyRequests, Msg: "Terlal
 type handler struct {
 	b            *crud.Binder
 	key          []byte
+	wake         func()
 	tests, wrong *limiter
 }
 
-// Mount memasang konfigurasi dan uji koneksi SAP (Owner saja).
-func Mount(b *crud.Binder, r chi.Router, key []byte) {
-	h := &handler{b: b, key: key, tests: &limiter{hits: map[string][]time.Time{}}, wrong: &limiter{hits: map[string][]time.Time{}}}
+// Mount memasang konfigurasi, uji koneksi, dan impor SAP (Owner saja). wake membangunkan pekerja.
+func Mount(b *crud.Binder, r chi.Router, key []byte, wake func()) {
+	h := &handler{b: b, key: key, wake: wake, tests: &limiter{hits: map[string][]time.Time{}}, wrong: &limiter{hits: map[string][]time.Time{}}}
 	r.With(b.Route("admin.company.update-sap")).Get("/sap/config", h.get)
 	r.With(b.Route("admin.company.update-sap")).Put("/sap/config", h.put)
 	r.With(b.Route("admin.company.test-sap")).Post("/sap/test", h.test)
+	r.With(b.Route("admin.sap-import.index")).Get("/sap/runs", h.runs)
+	r.With(b.Route("admin.sap-import.run")).Post("/sap/runs", h.startRun)
+	r.With(b.Route("admin.sap-import.cancel")).Post("/sap/runs/cancel", h.cancelRun)
 }
 
 func (h *handler) get(w http.ResponseWriter, r *http.Request) {
@@ -323,6 +327,15 @@ func (h *handler) save(c *crud.Ctx, in input, seen stored) error {
 		diff := changes(in, old)
 		if len(diff) == 0 {
 			return nil
+		}
+		// baris company terkunci di sini dan saat run dibuat, jadi keduanya tidak bisa menyalip
+		var running bool
+		if err := tc.Q.QueryRow(tc.Ctx, "SELECT EXISTS(SELECT 1 FROM sap_sync_runs WHERE company_id=$1 AND status IN ('queued','running') AND updated_at >= $2)",
+			tc.A.CompanyID, time.Now().UTC().Add(-staleAfter)).Scan(&running); err != nil {
+			return err
+		}
+		if running {
+			return crud.Conflict("Impor sedang berjalan. Tunggu selesai atau batalkan dulu.")
 		}
 		sealed := old.SealedPass
 		if in.Password != "" {
