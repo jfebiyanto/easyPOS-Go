@@ -36,12 +36,12 @@
 - `sap.LoadConfig(c *crud.Ctx, key []byte) (Config, error)` untuk importer
 - `sap.Mount(b *crud.Binder, r chi.Router, key []byte)`: `GET|PUT /api/sap/config` (`admin.company.update-sap`), `POST /api/sap/test` (`admin.company.test-sap`)
 
-- [ ] Tes `secret`: bolak-balik; key salah gagal; panjang key salah ditolak.
-- [ ] Tes klien: login + cookie, paging `nextLink` relatif, `nextLink` host lain ditolak, redirect host lain ditolak, pesan dari `error.message.value`, respons HTML, alamat `169.254.169.254` ditolak.
-- [ ] Tes API: 403 manager/kasir; tanpa key ditolak; ciphertext di DB; password absen dari respons dan audit; ganti URL tanpa password 422; uji koneksi ok/gagal; terkunci: database tetap, wajib password akun, 5x salah = 429, tes login ulang.
-- [ ] Implementasi, `go test` hijau.
-- [ ] Halaman "SAP B1 > Konfigurasi" + tes logika; `npm test` dan build hijau.
-- [ ] Commit.
+- [x] Tes `secret`: bolak-balik; key salah gagal; panjang key salah ditolak.
+- [x] Tes klien: login + cookie, paging `nextLink` relatif, `nextLink` host lain ditolak, redirect host lain ditolak, pesan dari `error.message.value`, respons HTML, alamat `169.254.169.254` ditolak.
+- [x] Tes API: 403 manager/kasir; tanpa key ditolak; ciphertext di DB; password absen dari respons dan audit; ganti URL tanpa password 422; uji koneksi ok/gagal; terkunci: database tetap, wajib password akun, 5x salah = 429, tes login ulang.
+- [x] Implementasi, `go test` hijau.
+- [x] Halaman "SAP B1 > Konfigurasi" + tes logika; `npm test` dan build hijau.
+- [x] Commit.
 
 ### Task 2: Impor awal (T2.2)
 
