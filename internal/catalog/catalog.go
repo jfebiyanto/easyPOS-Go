@@ -21,6 +21,21 @@ func pushToSAP(table string) func(*crud.Ctx, string, crud.Record, crud.Record, m
 	}
 }
 
+// autoCode membuatkan kode bila tidak dikirim: kode grup produk dan merek adalah nomor internal SAP, tidak ditampilkan.
+func autoCode(prefix string) func(*crud.Ctx, crud.Record, crud.Record, map[string]any, validate.Errors) error {
+	return func(_ *crud.Ctx, m, old crud.Record, _ map[string]any, _ validate.Errors) error {
+		if old != nil || m["code"] != nil {
+			return nil
+		}
+		id, err := uuid.NewV7()
+		if err != nil {
+			return err
+		}
+		m["code"] = prefix + id.String()[24:] // 12 hex terakhir UUID v7 = acak
+		return nil
+	}
+}
+
 var Units = crud.Resource{
 	Path: "units", Table: "units", Entity: "unit", Noun: "Satuan", Key: "admin.units",
 	Search: []string{"code", "name"}, Order: "t.code",
@@ -36,15 +51,16 @@ var Units = crud.Resource{
 
 var ProductGroups = crud.Resource{
 	Path: "product-groups", Table: "product_groups", Entity: "product_group", Noun: "Grup produk", Key: "admin.groups",
-	Search: []string{"code", "name"}, Order: "t.code",
+	Search: []string{"code", "name"}, Order: "t.name",
 	Fields: []crud.Field{
-		crud.S("code", "Kode", 30).Req().Uniq().Once(),
+		crud.S("code", "Kode", 30).Uniq().Once(),
 		crud.S("name", "Nama", 150).Req(),
 		crud.S("description", "Deskripsi", 500),
 		crud.B("is_active", "Aktif", true),
 		crud.S("sap_push_status", "Status SAP", 10).RO(),
 		crud.S("sap_push_error", "Pesan SAP", 500).RO(),
 	},
+	Validate:  autoCode("G-"),
 	AfterSave: pushToSAP("product_groups"),
 }
 
@@ -58,18 +74,7 @@ var Brands = crud.Resource{
 		crud.S("sap_push_status", "Status SAP", 10).RO(),
 		crud.S("sap_push_error", "Pesan SAP", 500).RO(),
 	},
-	// kode merek tidak ditampilkan (nomor internal SAP); dibuatkan bila tidak dikirim
-	Validate: func(_ *crud.Ctx, m, old crud.Record, _ map[string]any, _ validate.Errors) error {
-		if old != nil || m["code"] != nil {
-			return nil
-		}
-		id, err := uuid.NewV7()
-		if err != nil {
-			return err
-		}
-		m["code"] = "M-" + id.String()[24:] // 12 hex terakhir UUID v7 = acak
-		return nil
-	},
+	Validate:  autoCode("M-"),
 	AfterSave: pushToSAP("brands"),
 }
 

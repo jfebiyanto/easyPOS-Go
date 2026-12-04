@@ -22,9 +22,8 @@ export const UnitsPage = ({ me }: { me: Me }) => <CrudPage me={me} cfg={units} /
 /* ---------- Grup Produk & Merek ---------- */
 const productGroups: CrudConfig = {
   title: 'Grup Produk', noun: 'grup produk', path: '/api/product-groups', permKey: 'admin.groups.index',
-  columns: [{ key: 'code', label: 'Kode' }, { key: 'name', label: 'Nama' }, { key: 'description', label: 'Deskripsi', render: (r) => r.description ?? '—' }, activeCol, sapColumn],
+  columns: [{ key: 'name', label: 'Nama' }, { key: 'description', label: 'Deskripsi', render: (r) => r.description ?? '—' }, activeCol, sapColumn],
   fields: [
-    { name: 'code', label: 'Kode', type: 'text', required: true, lockOnEdit: true, maxLength: 30, hint: 'Bila SAP aktif, kode data baru diganti nomor dari SAP.' },
     { name: 'name', label: 'Nama', type: 'text', required: true, maxLength: 150 },
     { name: 'description', label: 'Deskripsi', type: 'textarea', maxLength: 500 },
     active,
