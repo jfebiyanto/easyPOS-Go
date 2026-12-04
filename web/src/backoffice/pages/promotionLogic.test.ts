@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildPayload, initialValues, type FieldDef } from '../../shared/ui/crudLogic'
-import { move, ruleSummary, scopeText } from './promotionLogic'
+import { isSapType, move, ruleSummary, scopeText } from './promotionLogic'
 
 describe('ringkasan promosi', () => {
   it('per tipe', () => {
@@ -8,6 +8,11 @@ describe('ringkasan promosi', () => {
     expect(ruleSummary({ type: 'special_price', value: '12500.50', min_qty: 1 })).toBe('Harga Rp 12.500,50')
     expect(ruleSummary({ type: 'discount_percent', value: '10.00', min_qty: 1 })).toBe('Diskon 10%')
     expect(ruleSummary({ type: 'buy_x_get_y', buy_qty: 2, get_qty: 1, get_product: { name: 'Kue' }, max_applications: 3 })).toBe('Beli 2 Gratis 1 Kue · maks. 3×')
+  })
+  it('promosi SAP', () => {
+    expect(ruleSummary({ type: 'volume_price', tiers: [{ min_qty: 1, price: 4500 }, { min_qty: 2.5, price: 4250.56 }] }))
+      .toBe('≥1: Rp 4.500 · ≥2,5: Rp 4.250,56')
+    expect(isSapType('volume_price') && isSapType('discount_percent') && !isSapType('special_price')).toBe(true)
   })
   it('sasaran', () => {
     expect(scopeText({ product: null })).toBe('Semua produk')

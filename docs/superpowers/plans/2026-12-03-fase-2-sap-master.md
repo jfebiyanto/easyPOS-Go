@@ -56,7 +56,7 @@ Pemetaan: `SapImportService` + T2.2. Satu run aktif dijamin indeks unik parsial 
 - Catatan dari task 2: delta memakai `upsert`; `manage_by` jangan diubah bila produk punya batch/serial/stok; harga price list perlu jalur update; run delta ikut `mode` di `POST /api/sap/runs`.
 
 ### Task 4: Diskon SAP (T2.4)
-- [ ] Tes: tingkat harga, relasi grup, tanggal zona waktu, baris tak didukung, nonaktif saat hilang. Implementasi + halaman Promosi. Commit.
+- [x] Tes: tingkat harga, relasi grup, tanggal zona waktu, baris tak didukung, nonaktif saat hilang. Implementasi + halaman Promosi. Commit.
 
 ### Task 5: Pelanggan ke SAP (T2.5) dan penutup
 - [ ] Tes: series retail, idempoten `U_SOL_TRKY`, PATCH, gagal + kirim ulang, aturan grup SAP dan default retail. Implementasi + UI. `docs/tasks/fase-2-laporan.md`, CLAUDE.md. Commit.

@@ -6,7 +6,7 @@ import { ActiveBadge, CrudPage, type CrudConfig } from '../../shared/ui/CrudPage
 import type { CustomCtx, FieldDef, Row, Values } from '../../shared/ui/crudLogic'
 import { useToast } from '../../shared/ui/overlays'
 import { ProductPicker } from './pricelists'
-import { manualTypes, move, ruleSummary, scopeText, typeLabel } from './promotionLogic'
+import { allTypes, isSapType, manualTypes, move, ruleSummary, scopeText, typeLabel } from './promotionLogic'
 
 /* ---------- Promosi ---------- */
 function ProductField({ ctx, name, label, hint }: { ctx: CustomCtx; name: string; label: string; hint: string }) {
@@ -30,15 +30,29 @@ const productField = (name: string, label: string, hint: string, showWhen?: (v: 
 })
 
 const isBuyXGetY = (v: Values) => v.type === 'buy_x_get_y'
-const notBuyXGetY = (v: Values) => !isBuyXGetY(v)
+const manual = (v: Values) => !isSapType(v.type)
+const manualPrice = (v: Values) => manual(v) && !isBuyXGetY(v)
+
+/** Tipe dan aturan promosi SAP ditampilkan sebagai teks: tipenya tidak bisa dipilih di sini. */
+function SapRule({ record }: CustomCtx) {
+  if (!record || !isSapType(record.type)) return null
+  return (
+    <div className="mb-4 rounded-xl bg-warn-soft px-3 py-2 text-sm text-warn">
+      <p className="font-medium">{typeLabel(record.type)} dari SAP B1</p>
+      <p>{ruleSummary(record)}</p>
+      <p>{scopeText(record)}</p>
+    </div>
+  )
+}
 
 export const promotionFields: FieldDef[] = [
   { name: 'code', label: 'Kode', type: 'text', required: true, maxLength: 30 },
   { name: 'name', label: 'Nama', type: 'text', required: true, maxLength: 150 },
-  { name: 'type', label: 'Tipe', type: 'select', required: true, options: manualTypes, default: 'discount_amount' },
-  { name: 'value', label: 'Nilai (Rp)', type: 'money', showWhen: notBuyXGetY, hint: 'Potongan per item, atau harga khusus per item.' },
+  { name: 'sap_rule', label: 'Aturan SAP', type: 'custom', noPayload: true, render: (c) => <SapRule {...c} /> },
+  { name: 'type', label: 'Tipe', type: 'select', required: true, options: manualTypes, default: 'discount_amount', showWhen: manual },
+  { name: 'value', label: 'Nilai (Rp)', type: 'money', showWhen: manualPrice, hint: 'Potongan per item, atau harga khusus per item.' },
   productField('product_id', 'Produk', 'Wajib untuk Harga Khusus dan Beli X Gratis Y. Kosong = semua produk.'),
-  { name: 'min_qty', label: 'Min qty', type: 'number', default: 1, showWhen: notBuyXGetY },
+  { name: 'min_qty', label: 'Min qty', type: 'number', default: 1, showWhen: manualPrice },
   { name: 'buy_qty', label: 'Beli (X)', type: 'number', required: true, showWhen: isBuyXGetY },
   { name: 'get_qty', label: 'Gratis (Y)', type: 'number', required: true, showWhen: isBuyXGetY, hint: 'Jumlah bonus tiap kelipatan X.' },
   productField('get_product_id', 'Produk bonus', 'Kosong = sama dengan produk yang dibeli.', isBuyXGetY),
@@ -61,7 +75,7 @@ const promotions: CrudConfig = {
     { key: 'is_active', label: 'Status', render: (r) => <ActiveBadge active={r.is_active} /> },
   ],
   fields: promotionFields,
-  filters: [{ name: 'type', all: 'Semua tipe', options: manualTypes }],
+  filters: [{ name: 'type', all: 'Semua tipe', options: allTypes }],
   locked: (r) => r.source === 'sap',
   wide: true,
 }

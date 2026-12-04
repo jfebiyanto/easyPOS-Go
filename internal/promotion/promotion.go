@@ -60,6 +60,7 @@ var Promotions = crud.Resource{
 		{Field: "product_group_id", As: "product_group", Table: "product_groups"},
 	},
 	Validate: validatePromotion,
+	Decorate: addTiers,
 	Locked: func(_ *crud.Ctx, r crud.Record) string {
 		if r["source"] == "sap" {
 			return "Promosi dari SAP B1 hanya bisa dibaca; ubah di SAP lalu sinkronkan."
@@ -107,6 +108,34 @@ func validatePromotion(_ *crud.Ctx, m, _ crud.Record, _ map[string]any, errs val
 	}
 	m["buy_qty"], m["get_qty"], m["get_product_id"], m["max_applications"] = nil, nil, nil, nil
 	return nil
+}
+
+// addTiers menyertakan tingkat harga promosi volume_price (kolom json, hanya diisi impor SAP).
+func addTiers(c *crud.Ctx, recs []crud.Record, _ bool) error {
+	by := map[string]crud.Record{}
+	ids := []string{}
+	for _, r := range recs {
+		if r["type"] == "volume_price" {
+			id := r["id"].(string)
+			by[id], ids = r, append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := c.Q.Query(c.Ctx, "SELECT id::text, coalesce(tiers::text,'[]') FROM promotions WHERE id = ANY($1::uuid[])", ids)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			return err
+		}
+		by[id]["tiers"] = json.RawMessage(raw)
+	}
+	return rows.Err()
 }
 
 // ---- hierarki ----

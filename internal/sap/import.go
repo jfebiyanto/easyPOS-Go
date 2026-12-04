@@ -43,6 +43,8 @@ var objects = []object{
 	{"item_master", "Produk", "OITM"},
 	{"price_list", "Daftar Harga", "OPLN"},
 	{"price_list_detail", "Harga per Produk", "ITM1"},
+	{"period_volume", "Diskon Periode & Volume", "OSPP"},
+	{"discount_group", "Grup Diskon", "OEDG"},
 }
 
 type progress struct {
@@ -74,6 +76,8 @@ type session struct {
 	run, company       uuid.UUID
 	initial            bool
 	today              string
+	loc                *time.Location // zona waktu company
+	seenRefs           []string       // sap_ref diskon yang masih ada di SAP pada objek berjalan
 	client             *Client
 	summary            map[string]*progress
 	watermarks         map[string]string
@@ -110,7 +114,7 @@ FROM sap_sync_runs r JOIN company_details c ON c.id=r.company_id WHERE r.id=$1 A
 	if err != nil {
 		loc = time.UTC
 	}
-	s.today = time.Now().In(loc).Format(time.DateOnly)
+	s.loc, s.today = loc, time.Now().In(loc).Format(time.DateOnly)
 	for _, o := range objects {
 		s.summary[o.Key] = &progress{Status: "pending"}
 	}
@@ -154,6 +158,7 @@ type step struct {
 	object, resource string
 	query            url.Values
 	row              func(row map[string]any) (string, error) // "" = di luar cakupan
+	refPrefix        string                                   // diskon: sap_ref berawalan ini yang hilang di SAP dinonaktifkan
 }
 
 func (s *session) each(st step) error {
@@ -165,7 +170,7 @@ func (s *session) each(st step) error {
 	if err := s.save(s.ctx); err != nil {
 		return err
 	}
-	s.object = st.object
+	s.object, s.seenRefs = st.object, []string{}
 	err := s.client.Each(s.ctx, st.resource, st.query, func(row map[string]any) error {
 		p.Fetched++
 		s.currentRow = ""
@@ -195,6 +200,11 @@ func (s *session) each(st step) error {
 		}
 		return nil
 	})
+	if err == nil && st.refPrefix != "" && !s.initial {
+		var off int64
+		off, err = s.deactivateMissing(st.refPrefix)
+		p.Updated += int(off)
+	}
 	switch {
 	case errors.Is(err, errCancelled):
 		p.Status = "pending"

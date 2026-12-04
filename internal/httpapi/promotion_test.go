@@ -59,8 +59,10 @@ func TestPromotionCRUD(t *testing.T) {
 	}
 
 	// promosi SAP hanya bisa dibaca
-	e.sql("UPDATE promotions SET source='sap', type='volume_price' WHERE id=$1", id)
-	e.want(e.do("GET", "/api/promotions/"+id, owner, false, nil), 200)
+	e.sql(`UPDATE promotions SET source='sap', type='volume_price', tiers='[{"min_qty":1,"price":900}]' WHERE id=$1`, id)
+	if d := data(t, e.want(e.do("GET", "/api/promotions/"+id, owner, false, nil), 200)); len(d["tiers"].([]any)) != 1 {
+		t.Fatalf("tingkat harga: %v", d)
+	}
 	e.want(e.do("PUT", "/api/promotions/"+id, owner, false, m{"name": "ubah"}), 409)
 	e.want(e.do("DELETE", "/api/promotions/"+id, owner, false, nil), 409)
 	e.sql("UPDATE promotions SET source='manual'")

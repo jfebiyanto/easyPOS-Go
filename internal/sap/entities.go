@@ -199,20 +199,23 @@ func (s *session) ensure(table, code, name string) (uuid.UUID, error) {
 
 func (s *session) steps() []step {
 	return []step{
-		{"tax_group", "VatGroups", nil, s.taxGroup},
+		{"tax_group", "VatGroups", nil, s.taxGroup, ""},
 		// Service Layer menolak UDF pada $select untuk Warehouses dan PriceLists, jadi baris penuh.
-		{"warehouse", "Warehouses", nil, s.warehouse},
-		{"credit_card", "CreditCards", sel("CreditCardCode,CreditCardName,GLAccount"), s.creditCard},
-		{"item_category", "ItemGroups", sel("Number,GroupName"), s.named("product_groups", "Number", "GroupName", 30)},
-		{"manufacturer", "Manufacturers", sel("Code,ManufacturerName"), s.named("brands", "Code", "ManufacturerName", 30)},
-		{"unit", "UnitOfMeasurements", sel("Code,Name"), s.named("units", "Code", "Name", 20)},
+		{"warehouse", "Warehouses", nil, s.warehouse, ""},
+		{"credit_card", "CreditCards", sel("CreditCardCode,CreditCardName,GLAccount"), s.creditCard, ""},
+		{"item_category", "ItemGroups", sel("Number,GroupName"), s.named("product_groups", "Number", "GroupName", 30), ""},
+		{"manufacturer", "Manufacturers", sel("Code,ManufacturerName"), s.named("brands", "Code", "ManufacturerName", 30), ""},
+		{"unit", "UnitOfMeasurements", sel("Code,Name"), s.named("units", "Code", "Name", 20), ""},
 		{"customer_group", "BusinessPartnerGroups", url.Values{"$select": {"Code,Name"}, "$filter": {"Type eq 'bbpgt_CustomerGroup'"}},
-			s.named("customer_groups", "Code", "Name", 30, col{"source", "sap"})},
+			s.named("customer_groups", "Code", "Name", 30, col{"source", "sap"}), ""},
 		{"customer", "BusinessPartners", s.onlyChanged("business_partners", url.Values{"$select": {"CardCode,CardName,GroupCode,Phone1,Cellular,EmailAddress,Address,Valid,Frozen,U_SOL_RETAIL,UpdateDate,UpdateTime"},
-			"$filter": {"CardType eq 'cCustomer'"}}), s.customer},
-		{"item_master", "Items", s.onlyChanged("items", sel("ItemCode,ItemName,ItemsGroupCode,Manufacturer,InventoryUOM,SalesUnit,BarCode,Valid,Frozen,InventoryItem,ManageBatchNumbers,ManageSerialNumbers,UpdateDate,UpdateTime")), s.item},
-		{"price_list", "PriceLists", nil, s.priceList},
-		{"price_list_detail", "Items", s.onlyChanged("items", sel("ItemCode,ItemPrices")), s.prices},
+			"$filter": {"CardType eq 'cCustomer'"}}), s.customer, ""},
+		{"item_master", "Items", s.onlyChanged("items", sel("ItemCode,ItemName,ItemsGroupCode,Manufacturer,InventoryUOM,SalesUnit,BarCode,Valid,Frozen,InventoryItem,ManageBatchNumbers,ManageSerialNumbers,UpdateDate,UpdateTime")), s.item, ""},
+		{"price_list", "PriceLists", nil, s.priceList, ""},
+		{"price_list_detail", "Items", s.onlyChanged("items", sel("ItemCode,ItemPrices")), s.prices, ""},
+		// tanpa penanda waktu perubahan: diambil utuh setiap sinkronisasi
+		{"period_volume", "SpecialPrices", nil, s.periodVolume, "PV|"},
+		{"discount_group", "EnhancedDiscountGroups", nil, s.discountGroup, "DG|"},
 	}
 }
 

@@ -6,11 +6,19 @@ export const manualTypes = [
   { value: 'buy_x_get_y', label: 'Beli X Gratis Y' },
 ]
 
-const sapTypes: Record<string, string> = { discount_percent: 'Diskon Persen', volume_price: 'Harga Bertingkat' }
+export const sapTypes = [
+  { value: 'discount_percent', label: 'Diskon Persen' },
+  { value: 'volume_price', label: 'Harga Bertingkat' },
+]
 
-export const typeLabel = (t: string): string => manualTypes.find((o) => o.value === t)?.label ?? sapTypes[t] ?? t
+export const allTypes = [...manualTypes, ...sapTypes]
+
+export const typeLabel = (t: string): string => allTypes.find((o) => o.value === t)?.label ?? t
+
+export const isSapType = (t: unknown): boolean => sapTypes.some((o) => o.value === t)
 
 const rp = (s: string) => `Rp ${formatDecimal(s).replace(/,00$/, '')}`
+const formatQty = (n: number) => String(n).replace('.', ',')
 
 /** Ringkasan aturan untuk daftar (port Promotion::ruleSummary). */
 export function ruleSummary(r: Row): string {
@@ -18,6 +26,10 @@ export function ruleSummary(r: Row): string {
     const bonus = r.get_product ? ` ${r.get_product.name}` : ''
     const max = r.max_applications ? ` · maks. ${r.max_applications}×` : ''
     return `Beli ${r.buy_qty} Gratis ${r.get_qty}${bonus}${max}`
+  }
+  if (r.type === 'volume_price') {
+    const tiers: { min_qty: number; price: number }[] = r.tiers ?? []
+    return tiers.map((t) => `≥${formatQty(t.min_qty)}: ${rp(Number(t.price).toFixed(2))}`).join(' · ') || typeLabel(r.type)
   }
   const base =
     r.type === 'discount_amount' ? `Potongan ${rp(r.value)} /item`

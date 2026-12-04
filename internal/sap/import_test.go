@@ -37,6 +37,7 @@ var fixtures = map[string]string{
 		"ItemPrices":[{"PriceList":3,"Price":9000},{"PriceList":2,"Price":5000.5},{"PriceList":1,"Price":100}]},
 		{"ItemCode":"A2","ItemName":"Jasa","ItemsGroupCode":999,"Manufacturer":-1,"InventoryUOM":"JAM","BarCode":"899","InventoryItem":"tNO","Frozen":"tYES","ItemPrices":[{"PriceList":2,"Price":0}]},
 		{"ItemCode":""}]`,
+	"SpecialPrices": `[]`, "EnhancedDiscountGroups": `[]`,
 	"PriceLists": `[{"PriceListNo":1,"PriceListName":"Beli"},{"PriceListNo":3,"PriceListName":"Retail B","U_SOL_RETAIL":"Y"},{"PriceListNo":2,"PriceListName":"Retail A","U_SOL_RETAIL":"Y"}]`,
 }
 
