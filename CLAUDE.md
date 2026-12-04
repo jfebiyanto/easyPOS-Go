@@ -43,3 +43,13 @@ aplikasi Laravel di `D:\Devs\easyPOS` (acuan baca-saja; jangan diubah dari repo 
 
 ## Peran kerja
 Coding dikerjakan Sonnet berdasarkan spesifikasi (`docs/tasks/`) dan direview Opus.
+
+## Agent skills
+
+### Issue tracker
+
+Issue dan spec dilacak di GitHub Issues (`jfebiyanto/easyPOS-Go`, lewat `gh`). See `docs/agents/issue-tracker.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` + `docs/adr/` di root repo. See `docs/agents/domain.md`.
