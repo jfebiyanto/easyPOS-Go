@@ -166,13 +166,8 @@ func TestProduk(t *testing.T) {
 		t.Fatalf("SAP hilang: %v", lk)
 	}
 
-	// manage_by: bebas diubah bila tidak ada batch/serial/stok dan SAP mati; terkunci bila ada
+	// manage_by: bebas diubah bila tidak ada batch/serial/stok; terkunci bila ada
 	e.want(put(m{"barcode": "8990001", "uom_group_id": grp, "manage_by": "batch"}), 200)
-	e.sql("UPDATE company_details SET sap_enabled=true")
-	if r := put(m{"barcode": "8990001", "uom_group_id": grp, "manage_by": "serial"}); r.Code != 422 || !errField(r, "manage_by") {
-		t.Fatalf("SAP aktif: %d %v", r.Code, r.Body)
-	}
-	e.sql("UPDATE company_details SET sap_enabled=false")
 	e.sql("INSERT INTO product_batches (id, company_id, product_id, batch_number, created_at, updated_at) VALUES ($1,$2,$3,'B1',now(),now())", uuid.NewString(), e.seed.Company, id)
 	e.want(put(m{"barcode": "8990001", "uom_group_id": grp, "manage_by": "none"}), 409)
 	e.want(put(m{"barcode": "8990001", "uom_group_id": grp, "manage_by": "batch", "name": "Tetap batch"}), 200) // tidak berubah → boleh

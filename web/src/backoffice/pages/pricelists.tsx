@@ -206,4 +206,13 @@ const priceLists: CrudConfig = {
   wide: true,
   extra: (rec, canWrite) => <ItemsPanel rec={rec} canWrite={canWrite} />,
 }
-export const PriceListsPage = ({ me }: { me: Me }) => <CrudPage me={me} cfg={priceLists} />
+export function PriceListsPage({ me }: { me: Me }) {
+  if (!me.permissions['admin.sap-import.index']?.visible) return <CrudPage me={me} cfg={priceLists} />
+  const locked: Me = { ...me, permissions: { ...me.permissions, 'admin.price-lists.index': { visible: true, readOnly: true } } }
+  return (
+    <>
+      <p role="status" className="mb-3 rounded-xl bg-primary-soft px-3 py-2 text-sm text-primary-text">Integrasi SAP B1 aktif: harga hanya diubah di SAP.</p>
+      <CrudPage me={locked} cfg={priceLists} />
+    </>
+  )
+}

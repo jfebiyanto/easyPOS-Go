@@ -11,7 +11,15 @@ import (
 
 	"github.com/jfebiyanto/easyPOS-Go/internal/crud"
 	"github.com/jfebiyanto/easyPOS-Go/internal/platform/validate"
+	"github.com/jfebiyanto/easyPOS-Go/internal/sap"
 )
+
+// pushToSAP mengantrekan baris yang dibuat atau diubah ke SAP bila integrasi aktif.
+func pushToSAP(table string) func(*crud.Ctx, string, crud.Record, crud.Record, map[string]any) error {
+	return func(c *crud.Ctx, id string, m, old crud.Record, _ map[string]any) error {
+		return sap.Mark(c, table, id, m, old)
+	}
+}
 
 var Units = crud.Resource{
 	Path: "units", Table: "units", Entity: "unit", Noun: "Satuan", Key: "admin.units",
@@ -20,7 +28,10 @@ var Units = crud.Resource{
 		crud.S("code", "Kode", 20).Req().Uniq().Once(),
 		crud.S("name", "Nama", 100).Req(),
 		crud.B("is_active", "Aktif", true),
+		crud.S("sap_push_status", "Status SAP", 10).RO(),
+		crud.S("sap_push_error", "Pesan SAP", 500).RO(),
 	},
+	AfterSave: pushToSAP("units"),
 }
 
 var ProductGroups = crud.Resource{
@@ -31,7 +42,10 @@ var ProductGroups = crud.Resource{
 		crud.S("name", "Nama", 150).Req(),
 		crud.S("description", "Deskripsi", 500),
 		crud.B("is_active", "Aktif", true),
+		crud.S("sap_push_status", "Status SAP", 10).RO(),
+		crud.S("sap_push_error", "Pesan SAP", 500).RO(),
 	},
+	AfterSave: pushToSAP("product_groups"),
 }
 
 var Brands = crud.Resource{
@@ -41,7 +55,10 @@ var Brands = crud.Resource{
 		crud.S("code", "Kode", 30).Req().Uniq().Once(),
 		crud.S("name", "Nama", 150).Req(),
 		crud.B("is_active", "Aktif", true),
+		crud.S("sap_push_status", "Status SAP", 10).RO(),
+		crud.S("sap_push_error", "Pesan SAP", 500).RO(),
 	},
+	AfterSave: pushToSAP("brands"),
 }
 
 // lineIn adalah satu baris `lines` dari request, sudah divalidasi.

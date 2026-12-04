@@ -64,6 +64,15 @@ Mengikuti `SapCustomerSync` dan FR-C7-01 s.d. 10: BusinessPartner baru lewat ser
 
 Aturan saat integrasi aktif: form pelanggan hanya menawarkan grup dari SAP; default pelanggan gerai hanya `is_retail`; kartu kredit hanya-baca (sudah ada).
 
+## T2.6 Kirim master data ke SAP (keputusan 2026-12-04, mengubah "data SAP hanya-baca")
+Berlaku saat integrasi aktif, untuk produk, grup produk, merek, dan satuan.
+- Kode (SKU, kode grup, merek, satuan) tidak bisa diubah pengguna.
+- Data baru dan perubahan diantrekan (`sap_push_status` pending/synced/failed) dan dikirim pekerja latar setelah impor awal; menyimpan ulang baris gagal mengirimnya lagi. Baris yang belum terkirim tidak ditimpa sinkronisasi.
+- Grup produk dan merek baru: kode diganti nomor dari SAP.
+- Dikirim: nama; produk juga grup, merek, barcode, aktif, satuan, satuan jual, kelola per, lacak stok (hanya yang berbeda dari SAP). Deskripsi, gambar, dan barcode per satuan tetap lokal.
+- Mengikuti SAP: perubahan yang ditolak SAP dikembalikan ke nilai SAP.
+- Harga (harga dasar dan daftar harga) hanya diubah di SAP.
+
 ## Tes dan selesai
 - Server Service Layer tiruan (`httptest`) dengan fixture per objek: login, paging, impor awal, ulang setelah gagal, delta tanpa perubahan, batal, watermark, diskon hilang, push pelanggan idempoten.
 - Keamanan: store_manager dan kasir 403; password tidak muncul di respons, log, audit; alamat link-local ditolak; ganti URL tanpa password ditolak.

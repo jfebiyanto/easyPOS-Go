@@ -43,6 +43,9 @@ func StartWorker(ctx context.Context, pool *pgxpool.Pool, key []byte, log *slog.
 					log.Error("sap: impor gagal", "run", id, "error", err)
 				}
 			}
+			if err := im.safePush(ctx); err != nil && ctx.Err() == nil {
+				log.Error("sap: mengirim data", "error", err)
+			}
 			select {
 			case <-ctx.Done():
 				return
@@ -102,6 +105,15 @@ func (im Importer) safeRun(ctx context.Context, id uuid.UUID) (err error) {
 		}
 	}()
 	return im.Run(ctx, id)
+}
+
+func (im Importer) safePush(ctx context.Context) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("panik: %v", p)
+		}
+	}()
+	return im.Push(ctx)
 }
 
 func (w *Worker) Wake() {

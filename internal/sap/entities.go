@@ -136,6 +136,9 @@ func (s *session) upsert(table, key, code string, cols []col) (uuid.UUID, string
 		}
 		return s.insert(table, key, code, cols)
 	}
+	if held, err := s.held(table, id); err != nil || held {
+		return id, skipped, err
+	}
 	args := []any{id, time.Now().UTC()}
 	var sets, olds, news []string
 	for _, c := range cols {

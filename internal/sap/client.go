@@ -100,6 +100,14 @@ func (c *Client) url(path string, q url.Values) string {
 
 var errNotFound = errors.New("tidak ditemukan")
 
+// httpError membawa status HTTP agar penolakan SAP bisa dibedakan dari gangguan.
+type httpError struct {
+	status int
+	msg    string
+}
+
+func (e *httpError) Error() string { return e.msg }
+
 type notFound struct{ error }
 
 func (notFound) Is(target error) bool { return target == errNotFound }
@@ -136,7 +144,7 @@ func (c *Client) do(ctx context.Context, method, target, action string, body any
 	dec.UseNumber()
 	decErr := dec.Decode(&out)
 	if res.StatusCode >= 300 {
-		err := fmt.Errorf("gagal %s di SAP B1 (HTTP %d): %s", action, res.StatusCode, errorMessage(out))
+		var err error = &httpError{res.StatusCode, fmt.Sprintf("gagal %s di SAP B1 (HTTP %d): %s", action, res.StatusCode, errorMessage(out))}
 		if res.StatusCode == http.StatusNotFound {
 			return nil, notFound{err}
 		}

@@ -10,12 +10,14 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/shopspring/decimal"
 
 	"github.com/jfebiyanto/easyPOS-Go/internal/audit"
 	"github.com/jfebiyanto/easyPOS-Go/internal/crud"
 	"github.com/jfebiyanto/easyPOS-Go/internal/platform/httpx"
 	"github.com/jfebiyanto/easyPOS-Go/internal/platform/storage"
 	"github.com/jfebiyanto/easyPOS-Go/internal/platform/validate"
+	"github.com/jfebiyanto/easyPOS-Go/internal/sap"
 	"github.com/jfebiyanto/easyPOS-Go/internal/uom"
 )
 
@@ -42,6 +44,8 @@ var Products = crud.Resource{
 		crud.U("sales_unit_id", "Satuan jual", "units"),
 		crud.S("manage_by", "Kelola per", 10).Req().In("none", "batch", "serial").Def("none"),
 		crud.S("image_path", "Gambar", 255).RO(),
+		crud.S("sap_push_status", "Status SAP", 10).RO(),
+		crud.S("sap_push_error", "Pesan SAP", 500).RO(),
 	},
 	Expand: []crud.Expand{
 		{Field: "product_group_id", As: "product_group", Table: "product_groups"},
@@ -50,8 +54,13 @@ var Products = crud.Resource{
 		{Field: "sales_unit_id", As: "sales_unit", Table: "units"},
 		{Field: "uom_group_id", As: "uom_group", Table: "uom_groups"},
 	},
-	Validate:  validateProduct,
-	AfterSave: saveBarcodes,
+	Validate: validateProduct,
+	AfterSave: func(c *crud.Ctx, id string, m, old crud.Record, in map[string]any) error {
+		if err := saveBarcodes(c, id, m, old, in); err != nil {
+			return err
+		}
+		return sap.Mark(c, "products", id, m, old)
+	},
 	CanDelete: productInUse,
 	Decorate:  decorateProducts,
 }
@@ -133,28 +142,35 @@ func validateProduct(c *crud.Ctx, m, old crud.Record, in map[string]any, errs va
 		errs.Add("sales_unit_id", "Harus satuan dasar atau anggota UoM group.")
 	}
 
-	// manage_by: dikelola SAP bila aktif; tidak boleh berubah setelah ada batch/serial/stok.
+	active, err := sap.Active(c.Ctx, c.Q, c.A.CompanyID)
+	if err != nil {
+		return err
+	}
+	if active { // harga hanya diubah di SAP
+		price, _ := decimal.NewFromString(fmt.Sprint(m["base_price"]))
+		before := decimal.Zero
+		if old != nil {
+			before, _ = decimal.NewFromString(fmt.Sprint(old["base_price"]))
+		}
+		if !price.Equal(before) {
+			errs.Add("base_price", "Integrasi SAP B1 aktif: harga diubah di SAP.")
+		}
+	}
+
+	// manage_by tidak boleh berubah setelah ada batch/serial/stok; bila SAP aktif, SAP juga ikut memutuskan.
 	mb, _ := m["manage_by"].(string)
 	oldMB := "none"
 	if old != nil {
 		oldMB, _ = old["manage_by"].(string)
 	}
-	if mb != oldMB {
-		var sap bool
-		if err := c.Q.QueryRow(c.Ctx, "SELECT sap_enabled FROM company_details WHERE id=$1", c.A.CompanyID).Scan(&sap); err != nil {
+	if mb != oldMB && old != nil {
+		var n int
+		if err := c.Q.QueryRow(c.Ctx, `SELECT (SELECT count(*) FROM product_batches WHERE product_id=$1::uuid)
+ + (SELECT count(*) FROM product_serials WHERE product_id=$1::uuid) + (SELECT count(*) FROM warehouse_stocks WHERE product_id=$1::uuid)`, self).Scan(&n); err != nil {
 			return err
 		}
-		if sap {
-			errs.Add("manage_by", "Dikelola dari SAP, tidak bisa diubah di sini.")
-		} else if old != nil {
-			var n int
-			if err := c.Q.QueryRow(c.Ctx, `SELECT (SELECT count(*) FROM product_batches WHERE product_id=$1::uuid)
- + (SELECT count(*) FROM product_serials WHERE product_id=$1::uuid) + (SELECT count(*) FROM warehouse_stocks WHERE product_id=$1::uuid)`, self).Scan(&n); err != nil {
-				return err
-			}
-			if n > 0 {
-				return crud.Conflict("Metode kelola tidak bisa diubah: produk sudah punya batch, serial, atau stok.")
-			}
+		if n > 0 {
+			return crud.Conflict("Metode kelola tidak bisa diubah: produk sudah punya batch, serial, atau stok.")
 		}
 	}
 

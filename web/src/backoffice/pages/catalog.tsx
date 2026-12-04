@@ -1,7 +1,7 @@
 import { Plus, Trash2 } from 'lucide-react'
 import type { Me } from '../../shared/api'
 import { MoneyInput, Select, useOptions } from '../../shared/ui/controls'
-import { ActiveBadge, CrudPage, type CrudConfig } from '../../shared/ui/CrudPage'
+import { ActiveBadge, CrudPage, sapColumn, type CrudConfig } from '../../shared/ui/CrudPage'
 import { conversionText, type CustomCtx, type FieldDef, type Row } from '../../shared/ui/crudLogic'
 
 const active: FieldDef = { name: 'is_active', label: 'Aktif', type: 'switch', default: true }
@@ -10,7 +10,7 @@ const activeCol = { key: 'is_active', label: 'Status', render: (r: Row) => <Acti
 /* ---------- Satuan ---------- */
 const units: CrudConfig = {
   title: 'Satuan', noun: 'satuan', path: '/api/units', permKey: 'admin.units.index',
-  columns: [{ key: 'code', label: 'Kode' }, { key: 'name', label: 'Nama' }, activeCol],
+  columns: [{ key: 'code', label: 'Kode' }, { key: 'name', label: 'Nama' }, activeCol, sapColumn],
   fields: [
     { name: 'code', label: 'Kode', type: 'text', required: true, lockOnEdit: true, maxLength: 20, hint: 'Mis. PCS, DUS.' },
     { name: 'name', label: 'Nama', type: 'text', required: true, maxLength: 100 },
@@ -22,9 +22,9 @@ export const UnitsPage = ({ me }: { me: Me }) => <CrudPage me={me} cfg={units} /
 /* ---------- Grup Produk & Merek ---------- */
 const productGroups: CrudConfig = {
   title: 'Grup Produk', noun: 'grup produk', path: '/api/product-groups', permKey: 'admin.groups.index',
-  columns: [{ key: 'code', label: 'Kode' }, { key: 'name', label: 'Nama' }, { key: 'description', label: 'Deskripsi', render: (r) => r.description ?? '—' }, activeCol],
+  columns: [{ key: 'code', label: 'Kode' }, { key: 'name', label: 'Nama' }, { key: 'description', label: 'Deskripsi', render: (r) => r.description ?? '—' }, activeCol, sapColumn],
   fields: [
-    { name: 'code', label: 'Kode', type: 'text', required: true, lockOnEdit: true, maxLength: 30 },
+    { name: 'code', label: 'Kode', type: 'text', required: true, lockOnEdit: true, maxLength: 30, hint: 'Bila SAP aktif, kode data baru diganti nomor dari SAP.' },
     { name: 'name', label: 'Nama', type: 'text', required: true, maxLength: 150 },
     { name: 'description', label: 'Deskripsi', type: 'textarea', maxLength: 500 },
     active,
@@ -34,9 +34,9 @@ export const ProductGroupsPage = ({ me }: { me: Me }) => <CrudPage me={me} cfg={
 
 const brands: CrudConfig = {
   title: 'Merek', noun: 'merek', path: '/api/brands', permKey: 'admin.brands.index',
-  columns: [{ key: 'code', label: 'Kode' }, { key: 'name', label: 'Nama' }, activeCol],
+  columns: [{ key: 'code', label: 'Kode' }, { key: 'name', label: 'Nama' }, activeCol, sapColumn],
   fields: [
-    { name: 'code', label: 'Kode', type: 'text', required: true, lockOnEdit: true, maxLength: 30 },
+    { name: 'code', label: 'Kode', type: 'text', required: true, lockOnEdit: true, maxLength: 30, hint: 'Bila SAP aktif, kode data baru diganti nomor dari SAP.' },
     { name: 'name', label: 'Nama', type: 'text', required: true, maxLength: 150 },
     active,
   ],

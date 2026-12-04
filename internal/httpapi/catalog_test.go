@@ -208,3 +208,32 @@ func TestKodeTidakBisaDiubah(t *testing.T) {
 		t.Errorf("ganti SKU harus ditolak: %d %v", r.Code, r.Body)
 	}
 }
+
+func TestSAPAktifHargaDanAntrean(t *testing.T) {
+	e := setup(t)
+	owner := e.bearer("owner")
+	p := e.product(owner, "A")
+	pl := data(t, e.want(e.do("POST", "/api/price-lists", owner, false, m{"code": "UMUM", "name": "Umum"}), 201))["id"].(string)
+	// SAP mati: tidak ada antrean
+	if d := data(t, e.want(e.do("PUT", "/api/products/"+p, owner, false, m{"name": "Lokal"}), 200)); d["sap_push_status"] != nil {
+		t.Fatalf("antrean saat SAP mati: %v", d["sap_push_status"])
+	}
+	e.sql("UPDATE company_details SET sap_enabled=true, sap_endpoint_url='http://sap', sap_db_name='d', sap_username='u', sap_password='x'")
+	e.want(e.do("POST", "/api/price-lists", owner, false, m{"code": "B", "name": "B"}), 409)
+	e.want(e.do("PUT", "/api/price-lists/"+pl, owner, false, m{"code": "UMUM", "name": "Ganti"}), 409)
+	e.want(e.do("DELETE", "/api/price-lists/"+pl, owner, false, nil), 409)
+	e.want(e.do("POST", "/api/price-lists/"+pl+"/items", owner, false, m{"product_id": p, "price": "10"}), 409)
+	if r := e.do("PUT", "/api/products/"+p, owner, false, m{"base_price": "2000"}); r.Code != 422 || !errField(r, "base_price") {
+		t.Fatalf("harga harus ditolak: %d %v", r.Code, r.Body)
+	}
+	// harga sama tidak dianggap berubah; field lokal tidak diantrekan
+	if d := data(t, e.want(e.do("PUT", "/api/products/"+p, owner, false, m{"base_price": "1000", "description": "x"}), 200)); d["sap_push_status"] != nil {
+		t.Fatalf("deskripsi tidak dikirim: %v", d["sap_push_status"])
+	}
+	if d := data(t, e.want(e.do("PUT", "/api/products/"+p, owner, false, m{"name": "Baru"}), 200)); d["sap_push_status"] != "pending" {
+		t.Fatalf("harus antre: %v", d)
+	}
+	if d := data(t, e.want(e.do("POST", "/api/brands", owner, false, m{"code": "X", "name": "X"}), 201)); d["sap_push_status"] != "pending" {
+		t.Fatalf("merek baru harus antre: %v", d)
+	}
+}

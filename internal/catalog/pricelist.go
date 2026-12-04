@@ -19,6 +19,7 @@ import (
 	"github.com/jfebiyanto/easyPOS-Go/internal/platform/httpx"
 	"github.com/jfebiyanto/easyPOS-Go/internal/platform/validate"
 	"github.com/jfebiyanto/easyPOS-Go/internal/pricing"
+	"github.com/jfebiyanto/easyPOS-Go/internal/sap"
 	"github.com/jfebiyanto/easyPOS-Go/internal/uom"
 )
 
@@ -35,7 +36,10 @@ var PriceLists = crud.Resource{
 		crud.B("is_active", "Aktif", true),
 	},
 	Expand: []crud.Expand{{Field: "store_id", As: "store", Table: "stores"}},
-	Validate: func(_ *crud.Ctx, m, _ crud.Record, _ map[string]any, errs validate.Errors) error {
+	Validate: func(c *crud.Ctx, m, _ crud.Record, _ map[string]any, errs validate.Errors) error {
+		if err := priceOwnedBySAP(c); err != nil {
+			return err
+		}
 		from, _ := m["effective_from"].(string)
 		until, _ := m["effective_until"].(string)
 		if from != "" && until != "" && until < from { // format YYYY-MM-DD: urutan teks = urutan tanggal
@@ -51,6 +55,9 @@ var PriceLists = crud.Resource{
 		return err
 	},
 	CanDelete: func(c *crud.Ctx, r crud.Record) (string, error) {
+		if err := priceOwnedBySAP(c); err != nil {
+			return "", err
+		}
 		var n int // store_price_lists ber-CASCADE sehingga tidak tertangkap cek otomatis
 		if err := c.Q.QueryRow(c.Ctx, "SELECT count(*) FROM store_price_lists WHERE price_list_id=$1::uuid", r["id"]).Scan(&n); err != nil {
 			return "", err
@@ -75,6 +82,15 @@ var PriceLists = crud.Resource{
 	},
 }
 
+// priceOwnedBySAP menolak perubahan daftar harga selama integrasi SAP aktif.
+func priceOwnedBySAP(c *crud.Ctx) error {
+	active, err := sap.Active(c.Ctx, c.Q, c.A.CompanyID)
+	if err != nil || !active {
+		return err
+	}
+	return crud.Conflict("Integrasi SAP B1 aktif: harga diubah di SAP.")
+}
+
 // itemIn adalah isi request item yang sudah divalidasi dan dinormalkan.
 type itemIn struct {
 	product string
@@ -85,6 +101,9 @@ type itemIn struct {
 
 // parseItem memvalidasi body item. `old` (edit) mengunci produk; field yang tak dikirim memakai nilai lama.
 func parseItem(c *crud.Ctx, in map[string]any, old map[string]any, errs validate.Errors) (*itemIn, error) {
+	if err := priceOwnedBySAP(c); err != nil {
+		return nil, err
+	}
 	out := &itemIn{minQty: 1}
 	if old != nil {
 		out.product, _ = old["product_id"].(string)
@@ -485,6 +504,10 @@ func MountPriceLists(b *crud.Binder, r chi.Router) {
 		plID := pl["id"].(string)
 		old, err := loadItem(c, plID, chi.URLParam(req, "itemId"))
 		if err != nil {
+			crud.WriteErr(w, err)
+			return
+		}
+		if err := priceOwnedBySAP(c); err != nil {
 			crud.WriteErr(w, err)
 			return
 		}

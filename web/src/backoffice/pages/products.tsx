@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Package, Plus, Trash2 } from 'lucide-react'
 import { api, type Me } from '../../shared/api'
 import { FormField, Select, useOptions } from '../../shared/ui/controls'
-import { ActiveBadge, CrudPage, type CrudConfig } from '../../shared/ui/CrudPage'
+import { ActiveBadge, CrudPage, sapColumn, type CrudConfig } from '../../shared/ui/CrudPage'
 import { formatDecimal, type CustomCtx, type FieldDef, type Opt, type Row } from '../../shared/ui/crudLogic'
 import { ImageUpload } from '../../shared/ui/ImageUpload'
 import { allowedUnitIds, barcodeRows, newBarcodeRow, type BarcodeRow } from './productLogic'
@@ -145,7 +145,13 @@ const products: CrudConfig = {
     { key: 'unit', label: 'Satuan', render: (r) => r.unit?.code ?? '—' },
     { key: 'base_price', label: 'Harga', className: 'text-right tabular-nums', render: (r) => formatDecimal(r.base_price) },
     { key: 'is_active', label: 'Status', render: (r) => <ActiveBadge active={r.is_active} /> },
+    sapColumn,
   ],
   fields: productFields,
 }
-export const ProductsPage = ({ me }: { me: Me }) => <CrudPage me={me} cfg={products} />
+// menu Impor Data hanya tampil saat integrasi SAP aktif; harga lalu hanya diubah di SAP
+const sapProducts: CrudConfig = {
+  ...products,
+  fields: productFields.map((f) => (f.name === 'base_price' ? { ...f, disabledWhen: () => true, hint: 'Diubah di SAP B1.' } : f)),
+}
+export const ProductsPage = ({ me }: { me: Me }) => <CrudPage me={me} cfg={me.permissions['admin.sap-import.index']?.visible ? sapProducts : products} />

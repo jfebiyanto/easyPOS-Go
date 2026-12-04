@@ -47,6 +47,20 @@ function FilterSelect({ f, value, onChange }: { f: Filter; value: string; onChan
   )
 }
 
+const sapLabels: Record<string, string> = { pending: 'Menunggu', synced: 'Terkirim', failed: 'Gagal' }
+
+/** Status kirim ke SAP; menyimpan ulang baris yang gagal akan mengirimnya lagi. */
+export const sapColumn = {
+  key: 'sap_push_status', label: 'SAP', render: (r: Row) => (r.sap_push_status ? (
+    <span className="block max-w-64">
+      <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-medium ${r.sap_push_status === 'failed' ? 'bg-danger-soft text-danger' : r.sap_push_status === 'pending' ? 'bg-warn-soft text-warn' : 'bg-primary-soft text-primary-text'}`}>
+        {sapLabels[r.sap_push_status] ?? r.sap_push_status}
+      </span>
+      {r.sap_push_error && <span className="mt-1 block break-words text-xs text-muted">{r.sap_push_error}{r.sap_push_status === 'failed' && ' Simpan ulang untuk mengirim lagi.'}</span>}
+    </span>
+  ) : '—'),
+}
+
 export function ActiveBadge({ active }: { active: boolean }) {
   return (
     <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-medium ${active ? 'bg-primary-soft text-primary-text' : 'bg-surface-2 text-muted'}`}>
