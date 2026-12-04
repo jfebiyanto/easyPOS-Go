@@ -77,6 +77,7 @@ type session struct {
 	client             *Client
 	summary            map[string]*progress
 	watermarks         map[string]string
+	changed            map[string]string               // objek → filter OData "berubah sejak"; kosong = ambil semua
 	ids                map[string]map[string]uuid.UUID // tabel → kode SAP → id
 	phones, barcodes   map[string]string               // nilai → kode pemilik pada run ini
 	retailLists        map[string]uuid.UUID            // PriceListNo → id
@@ -87,8 +88,10 @@ func (im Importer) Run(ctx context.Context, runID uuid.UUID) error {
 	s := &session{Importer: im, ctx: ctx, run: runID, summary: map[string]*progress{}, watermarks: map[string]string{},
 		ids: map[string]map[string]uuid.UUID{}, phones: map[string]string{}, barcodes: map[string]string{}, retailLists: map[string]uuid.UUID{}}
 	var mode, tz string
-	err := im.Pool.QueryRow(ctx, `SELECT r.company_id, r.mode, c.timezone FROM sap_sync_runs r JOIN company_details c ON c.id=r.company_id
-WHERE r.id=$1 AND r.status='running'`, runID).Scan(&s.company, &mode, &tz)
+	var marksRaw string
+	var lastSync *time.Time
+	err := im.Pool.QueryRow(ctx, `SELECT r.company_id, r.mode, c.timezone, coalesce(c.sap_sync_watermarks::text,'{}'), c.sap_last_synced_at
+FROM sap_sync_runs r JOIN company_details c ON c.id=r.company_id WHERE r.id=$1 AND r.status='running'`, runID).Scan(&s.company, &mode, &tz, &marksRaw, &lastSync)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -96,6 +99,13 @@ WHERE r.id=$1 AND r.status='running'`, runID).Scan(&s.company, &mode, &tz)
 		return err
 	}
 	s.initial = mode == "initial"
+	if !s.initial {
+		marks := map[string]string{}
+		if err := json.Unmarshal([]byte(marksRaw), &marks); err != nil {
+			return fmt.Errorf("membaca penanda sinkronisasi: %w", err)
+		}
+		s.changed = map[string]string{"items": changedSince(marks["items"], lastSync), "business_partners": changedSince(marks["business_partners"], lastSync)}
+	}
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
 		loc = time.UTC
@@ -195,6 +205,31 @@ func (s *session) each(st step) error {
 		err = s.save(s.ctx)
 	}
 	return err
+}
+
+// changedSince: batas "ge" membaca ulang baris di detik yang sama agar tidak ada yang terlewat.
+// Tanpa penanda: berubah sejak sehari sebelum sinkronisasi terakhir.
+func changedSince(mark string, lastSync *time.Time) string {
+	if date, clock, ok := strings.Cut(mark, " "); ok {
+		return fmt.Sprintf("UpdateDate gt '%[1]s' or (UpdateDate eq '%[1]s' and UpdateTime ge '%[2]s')", date, clock)
+	}
+	if lastSync != nil {
+		return fmt.Sprintf("UpdateDate ge '%s'", lastSync.AddDate(0, 0, -1).Format(time.DateOnly))
+	}
+	return ""
+}
+
+// onlyChanged menambahkan filter delta suatu objek ke query.
+func (s *session) onlyChanged(object string, q url.Values) url.Values {
+	changed := s.changed[object]
+	if changed == "" {
+		return q
+	}
+	if base := q.Get("$filter"); base != "" {
+		changed = base + " and (" + changed + ")"
+	}
+	q.Set("$filter", changed)
+	return q
 }
 
 // skippable: kesalahan data satu baris; gangguan lain (koneksi, server mati) menggagalkan run.

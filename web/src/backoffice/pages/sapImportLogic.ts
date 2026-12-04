@@ -1,10 +1,14 @@
 export type RunObject = { key: string; label: string; table: string; status: string; fetched: number; created: number; updated: number; unchanged: number; skipped: number }
 export type Run = { id: string; mode: string; trigger: string; status: string; error: string; created_at: string | null; finished_at: string | null; objects: RunObject[] }
-export type ImportView = { active: boolean; initial_imported_at: string | null; products: number; customers: number; runs: Run[] }
+export type ImportView = { active: boolean; initial_imported_at: string | null; last_synced_at: string | null; auto_sync: boolean; interval_minutes: number; products: number; customers: number; runs: Run[] }
 
 export const isRunning = (r: Run | undefined) => r?.status === 'queued' || r?.status === 'running'
 
 export const canStart = (v: ImportView) => v.active && !v.initial_imported_at && !isRunning(v.runs[0])
+
+export const canSync = (v: ImportView) => v.active && !!v.initial_imported_at && !isRunning(v.runs[0])
+
+export const intervalError = (s: string) => (/^\d+$/.test(s) && +s >= 1 && +s <= 10080 ? '' : 'Isi 1 sampai 10080 menit.')
 
 export function startMessage(v: ImportView): string {
   const base = 'Master data ditarik dari SAP B1. Setelah impor berhasil, database SAP tidak bisa diganti.'

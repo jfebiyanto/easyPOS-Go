@@ -205,11 +205,11 @@ func (s *session) steps() []step {
 		{"unit", "UnitOfMeasurements", sel("Code,Name"), s.named("units", "Code", "Name", 20)},
 		{"customer_group", "BusinessPartnerGroups", url.Values{"$select": {"Code,Name"}, "$filter": {"Type eq 'bbpgt_CustomerGroup'"}},
 			s.named("customer_groups", "Code", "Name", 30, col{"source", "sap"})},
-		{"customer", "BusinessPartners", url.Values{"$select": {"CardCode,CardName,GroupCode,Phone1,Cellular,EmailAddress,Address,Valid,Frozen,U_SOL_RETAIL,UpdateDate,UpdateTime"},
-			"$filter": {"CardType eq 'cCustomer'"}}, s.customer},
-		{"item_master", "Items", sel("ItemCode,ItemName,ItemsGroupCode,Manufacturer,InventoryUOM,SalesUnit,BarCode,Valid,Frozen,InventoryItem,ManageBatchNumbers,ManageSerialNumbers,UpdateDate,UpdateTime"), s.item},
+		{"customer", "BusinessPartners", s.onlyChanged("business_partners", url.Values{"$select": {"CardCode,CardName,GroupCode,Phone1,Cellular,EmailAddress,Address,Valid,Frozen,U_SOL_RETAIL,UpdateDate,UpdateTime"},
+			"$filter": {"CardType eq 'cCustomer'"}}), s.customer},
+		{"item_master", "Items", s.onlyChanged("items", sel("ItemCode,ItemName,ItemsGroupCode,Manufacturer,InventoryUOM,SalesUnit,BarCode,Valid,Frozen,InventoryItem,ManageBatchNumbers,ManageSerialNumbers,UpdateDate,UpdateTime")), s.item},
 		{"price_list", "PriceLists", nil, s.priceList},
-		{"price_list_detail", "Items", sel("ItemCode,ItemPrices"), s.prices},
+		{"price_list_detail", "Items", s.onlyChanged("items", sel("ItemCode,ItemPrices")), s.prices},
 	}
 }
 
@@ -315,6 +315,13 @@ func (s *session) customer(row map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if !s.initial {
+		// pelanggan yang dibuat di easyPOS tetap dikelola dari easyPOS
+		var manual bool
+		if err := s.Pool.QueryRow(s.ctx, "SELECT EXISTS(SELECT 1 FROM customers WHERE company_id=$1 AND code=$2 AND source='manual')", s.company, code).Scan(&manual); err != nil || manual {
+			return skipped, err
+		}
+	}
 	retail := str(row["U_SOL_RETAIL"]) == "Y"
 	cols := []col{{"source", "sap"}, {"name", or(cut(row["CardName"], 255), code)}, {"email", opt(cut(row["EmailAddress"], 150))},
 		{"address", opt(str(row["Address"]))}, {"is_active", isActive(row)}, {"is_retail", retail}}
@@ -365,7 +372,19 @@ func (s *session) item(row map[string]any) (string, error) {
 		manage = "serial"
 	}
 	cols := []col{{"product_group_id", group}, {"unit_id", unit}, {"brand_id", brand}, {"name", or(cut(row["ItemName"], 255), sku)},
-		{"track_stock", str(row["InventoryItem"]) != "tNO"}, {"is_active", isActive(row)}, {"manage_by", manage}}
+		{"track_stock", str(row["InventoryItem"]) != "tNO"}, {"is_active", isActive(row)}}
+	// manage_by dikunci begitu produk punya batch, serial, atau stok
+	var used bool
+	if !s.initial {
+		if err := s.Pool.QueryRow(s.ctx, `SELECT EXISTS(SELECT 1 FROM products p WHERE p.company_id=$1 AND p.sku=$2 AND (
+EXISTS(SELECT 1 FROM product_batches x WHERE x.product_id=p.id) OR EXISTS(SELECT 1 FROM product_serials x WHERE x.product_id=p.id)
+OR EXISTS(SELECT 1 FROM warehouse_stocks x WHERE x.product_id=p.id) OR EXISTS(SELECT 1 FROM stock_ledger x WHERE x.product_id=p.id)))`, s.company, sku).Scan(&used); err != nil {
+			return "", err
+		}
+	}
+	if !used {
+		cols = append(cols, col{"manage_by", manage})
+	}
 	barcode := cut(row["BarCode"], 60)
 	ok, err := s.free(s.barcodes, barcode, sku, `SELECT EXISTS(SELECT 1 FROM products WHERE company_id=$1 AND barcode=$2 AND sku<>$3)
 OR EXISTS(SELECT 1 FROM product_barcodes b JOIN products p ON p.id=b.product_id WHERE b.company_id=$1 AND b.code=$2 AND p.sku<>$3)`)
@@ -420,7 +439,7 @@ func (s *session) prices(row map[string]any) (string, error) {
 		no := str(p["PriceList"])
 		n, err := strconv.Atoi(no)
 		if id := s.retailLists[no]; err == nil && id != uuid.Nil && num(p["Price"]).IsPositive() {
-			found = append(found, price{n, id, num(p["Price"])})
+			found = append(found, price{n, id, num(p["Price"]).Round(2)}) // presisi kolom, agar delta tidak menulis ulang
 		}
 	}
 	if len(found) == 0 {
@@ -433,13 +452,23 @@ func (s *session) prices(row map[string]any) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		tag, err := s.Pool.Exec(s.ctx, `INSERT INTO price_list_items (id, price_list_id, product_id, price, min_qty, created_at, updated_at)
-VALUES ($1,$2,$3,$4,1,$5,$5) ON CONFLICT DO NOTHING`, id, p.list, product, p.value, time.Now().UTC())
-		if err != nil {
-			return "", err
+		// impor awal hanya menambah; delta memperbarui harga yang berbeda
+		conflict := "ON CONFLICT DO NOTHING"
+		if !s.initial {
+			conflict = `ON CONFLICT (price_list_id, product_id, (COALESCE(unit_id, '00000000-0000-0000-0000-000000000000'::uuid)), min_qty)
+DO UPDATE SET price=excluded.price, updated_at=excluded.updated_at WHERE price_list_items.price IS DISTINCT FROM excluded.price`
 		}
-		if tag.RowsAffected() == 1 {
+		var inserted bool
+		err = s.Pool.QueryRow(s.ctx, `INSERT INTO price_list_items (id, price_list_id, product_id, price, min_qty, created_at, updated_at)
+VALUES ($1,$2,$3,$4,1,$5,$5) `+conflict+` RETURNING xmax=0`, id, p.list, product, p.value, time.Now().UTC()).Scan(&inserted)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+		case err != nil:
+			return "", err
+		case inserted:
 			outcome = created
+		case outcome == unchanged:
+			outcome = updated
 		}
 	}
 	tag, err := s.Pool.Exec(s.ctx, "UPDATE products SET base_price=$2, updated_at=$3 WHERE id=$1 AND base_price IS DISTINCT FROM $4",

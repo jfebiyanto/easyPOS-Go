@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, type Me } from '../../shared/api'
 import { ConfirmDialog, useToast } from '../../shared/ui/overlays'
-import { canStart, isRunning, objectStatus, runStatus, startMessage, type ImportView, type Run } from './sapImportLogic'
+import { FormField, inputCls, Switch } from '../../shared/ui/controls'
+import { canStart, canSync, intervalError, isRunning, objectStatus, runStatus, startMessage, type ImportView, type Run } from './sapImportLogic'
 
 const primaryBtn = 'rounded-xl bg-primary px-5 py-2.5 text-sm font-medium text-on-primary hover:bg-primary-hover disabled:opacity-60'
 const secondaryBtn = 'rounded-xl border border-border px-4 py-2.5 text-sm hover:bg-surface-2 disabled:opacity-60'
@@ -43,6 +44,36 @@ function Progress({ run }: { run: Run }) {
   )
 }
 
+function Schedule({ view, onSaved }: { view: ImportView; onSaved: (r: { data: ImportView }) => void }) {
+  const toast = useToast()
+  const [auto, setAuto] = useState(view.auto_sync)
+  const [minutes, setMinutes] = useState(String(view.interval_minutes))
+  const invalid = intervalError(minutes)
+  const save = useMutation({
+    mutationFn: () => api<{ data: ImportView }>('/api/sap/sync-settings', { method: 'PUT', body: { auto_sync: auto, interval_minutes: +minutes } }),
+    onSuccess: (r) => { onSaved(r); toast('Jadwal sinkronisasi disimpan.') },
+    onError: (e: Error) => toast(e.message, 'error'),
+  })
+  return (
+    <form className={card} onSubmit={(e) => { e.preventDefault(); if (!invalid) save.mutate() }}>
+      <h2 className="text-lg font-semibold">Sinkronisasi berkala</h2>
+      <p className="mt-1 text-sm text-muted">Terakhir berhasil {when(view.last_synced_at)}.</p>
+      <div className="my-4 flex items-center gap-3 text-sm">
+        <Switch checked={auto} onChange={setAuto} label="Sinkronisasi otomatis" />
+        <span>Sinkronisasi otomatis</span>
+      </div>
+      <div className="max-w-xs">
+        <FormField label="Interval (menit)" error={invalid}>
+          {({ id, describedBy, invalid: bad }) => (
+            <input id={id} aria-describedby={describedBy} aria-invalid={bad} inputMode="numeric" disabled={!auto} value={minutes} onChange={(e) => setMinutes(e.target.value)} className={inputCls} />
+          )}
+        </FormField>
+      </div>
+      <button type="submit" disabled={!!invalid || save.isPending} className={primaryBtn}>Simpan jadwal</button>
+    </form>
+  )
+}
+
 export function SapImportPage({ me }: { me: Me }) {
   const allowed = !!me.permissions['admin.sap-import.index']?.visible
   const qc = useQueryClient()
@@ -50,11 +81,11 @@ export function SapImportPage({ me }: { me: Me }) {
   const [confirming, setConfirming] = useState(false)
   const { data, error } = useQuery({
     queryKey: ['sap-runs'], queryFn: () => api<{ data: ImportView }>('/api/sap/runs'), enabled: allowed,
-    refetchInterval: (q) => (isRunning(q.state.data?.data.runs[0]) ? 2000 : false),
+    refetchInterval: (q) => (isRunning(q.state.data?.data.runs[0]) ? 2000 : 30_000), // 30 dtk: menangkap run terjadwal
   })
   const send = useMutation({
-    mutationFn: (path: 'start' | 'cancel') => api<{ data: ImportView }>(path === 'start' ? '/api/sap/runs' : '/api/sap/runs/cancel',
-      { method: 'POST', body: path === 'start' ? { mode: 'initial' } : undefined }),
+    mutationFn: (mode: 'initial' | 'delta' | 'cancel') => api<{ data: ImportView }>(mode === 'cancel' ? '/api/sap/runs/cancel' : '/api/sap/runs',
+      { method: 'POST', body: mode === 'cancel' ? undefined : { mode } }),
     onSuccess: (r) => qc.setQueryData(['sap-runs'], r),
     onError: (e: Error) => toast(e.message, 'error'),
     onSettled: () => setConfirming(false),
@@ -79,9 +110,14 @@ export function SapImportPage({ me }: { me: Me }) {
           {!v.initial_imported_at && (
             <button type="button" disabled={!canStart(v) || send.isPending} onClick={() => setConfirming(true)} className={primaryBtn}>Mulai impor awal</button>
           )}
+          {v.initial_imported_at && (
+            <button type="button" disabled={!canSync(v) || send.isPending} onClick={() => send.mutate('delta')} className={primaryBtn}>Sinkronkan sekarang</button>
+          )}
           {isRunning(latest) && <button type="button" disabled={send.isPending} onClick={() => send.mutate('cancel')} className={secondaryBtn}>Batalkan</button>}
         </div>
       </section>
+
+      {v.initial_imported_at && <Schedule view={v} onSaved={(r) => qc.setQueryData(['sap-runs'], r)} />}
 
       {latest ? <Progress run={latest} /> : <p className={`${card} text-sm text-muted`}>Belum pernah ada impor.</p>}
 
@@ -101,7 +137,7 @@ export function SapImportPage({ me }: { me: Me }) {
       )}
 
       <ConfirmDialog open={confirming} title="Mulai impor awal?" message={startMessage(v)} confirmLabel="Mulai impor"
-        busy={send.isPending} onConfirm={() => send.mutate('start')} onCancel={() => setConfirming(false)} />
+        busy={send.isPending} onConfirm={() => send.mutate('initial')} onCancel={() => setConfirming(false)} />
     </div>
   )
 }

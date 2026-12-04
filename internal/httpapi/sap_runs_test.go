@@ -38,7 +38,11 @@ func TestSAPRuns(t *testing.T) {
 	if !strings.Contains(menu(), "visible:true") {
 		t.Fatalf("menu impor harus tampil: %s", menu())
 	}
-	want(e.do("POST", "/api/sap/runs", owner, false, map[string]any{"mode": "delta"}), 422, "mode")
+	want(e.do("POST", "/api/sap/runs", owner, false, map[string]any{"mode": "bogus"}), 422, "mode")
+	want(e.do("POST", "/api/sap/runs", owner, false, map[string]any{"mode": "delta"}), 409, "impor awal")
+	want(e.do("PUT", "/api/sap/sync-settings", owner, false, map[string]any{"auto_sync": true, "interval_minutes": 0}), 422, "interval_minutes")
+	want(e.do("PUT", "/api/sap/sync-settings", owner, false, map[string]any{"auto_sync": false, "interval_minutes": 60}), 200, "interval_minutes:60")
+	want(e.do("PUT", "/api/sap/sync-settings", e.bearer("manager"), false, map[string]any{"auto_sync": true, "interval_minutes": 5}), 403, "")
 
 	var wg sync.WaitGroup
 	codes := make([]int, 4)

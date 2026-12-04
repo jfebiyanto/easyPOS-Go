@@ -42,8 +42,10 @@ var fixtures = map[string]string{
 
 type importSAP struct {
 	mu     sync.Mutex
-	fail   string       // resource yang dijawab 500
-	before func(string) // dipanggil sebelum menjawab resource
+	fail   string            // resource yang dijawab 500
+	before func(string)      // dipanggil sebelum menjawab resource
+	rows   map[string]string // pengganti fixture
+	filter map[string][]string
 	url    string
 }
 
@@ -65,7 +67,13 @@ func newImportSAP(t *testing.T) *importSAP {
 			_, _ = w.Write([]byte(`{"error":{"message":{"value":"SAP sibuk"}}}`))
 			return
 		}
-		rows, ok := fixtures[name]
+		if f.filter != nil {
+			f.filter[name] = append(f.filter[name], r.URL.Query().Get("$filter"))
+		}
+		rows, ok := f.rows[name]
+		if !ok {
+			rows, ok = fixtures[name]
+		}
 		if !ok {
 			w.WriteHeader(404)
 			return
@@ -224,4 +232,83 @@ func TestWorker(t *testing.T) {
 	id := r.queue()
 	w.Wake()
 	wait("SELECT status FROM sap_sync_runs WHERE id='"+id.String()+"'", "success")
+}
+
+func (r *rig) delta() {
+	r.t.Helper()
+	r.exec("UPDATE sap_sync_runs SET created_at=created_at - interval '1 minute'")
+	id := r.queue()
+	r.exec("UPDATE sap_sync_runs SET status='running', mode='delta' WHERE id=$1", id)
+	if err := r.imp.Run(context.Background(), id); err != nil {
+		r.t.Log(err)
+	}
+}
+
+const lastRun = " FROM sap_sync_runs ORDER BY created_at DESC LIMIT 1"
+
+func TestDelta(t *testing.T) {
+	r := newRig(t)
+	r.run()
+	stamp := r.one("SELECT string_agg(updated_at::text, ',' ORDER BY id) FROM products")
+	r.exec("UPDATE products SET updated_at='2000-01-01'")
+	r.exec("UPDATE price_list_items SET updated_at='2000-01-01'")
+	r.fake.filter = map[string][]string{}
+	r.delta()
+	r.want("SELECT status"+lastRun, "success")
+	// tanpa perubahan di SAP tidak ada yang ditulis
+	r.want("SELECT string_agg(concat_ws(':', key, value->>'created', value->>'updated'), ' ' ORDER BY key) FILTER (WHERE value->>'created'<>'0' OR value->>'updated'<>'0') FROM (SELECT summary"+lastRun+") s, json_each(s.summary)", "<null>")
+	r.want("SELECT count(*) FROM products WHERE updated_at<>'2000-01-01'", "0")
+	if stamp == "" {
+		t.Fatal("produk tidak terimpor")
+	}
+	want := "UpdateDate gt '2026-11-03' or (UpdateDate eq '2026-11-03' and UpdateTime ge '08:00:00')"
+	if got := r.fake.filter["Items"]; len(got) != 2 || got[0] != want || got[1] != want {
+		t.Errorf("filter Items: %q", got)
+	}
+	if got := r.fake.filter["BusinessPartners"]; len(got) != 1 || !strings.HasPrefix(got[0], "CardType eq 'cCustomer' and (UpdateDate gt '2026-11-02'") {
+		t.Errorf("filter BusinessPartners: %q", got)
+	}
+
+	// perubahan: harga, nama; pelanggan manual tidak ditimpa; manage_by terkunci bila sudah ada batch
+	r.exec("UPDATE customers SET source='manual', name='Lokal' WHERE code='C1'")
+	r.exec("INSERT INTO product_batches (id, company_id, product_id, batch_number) SELECT $1, company_id, id, 'B1' FROM products WHERE sku='A1'", uuid.New())
+	r.fake.rows = map[string]string{"Items": `[{"ItemCode":"A1","ItemName":"Air Baru","ItemsGroupCode":100,"SalesUnit":"PCS","ManageSerialNumbers":"tYES","UpdateDate":"2026-11-05T00:00:00Z","UpdateTime":"07:00:00",
+		"ItemPrices":[{"PriceList":2,"Price":6000},{"PriceList":3,"Price":9000}]}]`}
+	r.delta()
+	r.want("SELECT name||' '||manage_by||' '||base_price::float8 FROM products WHERE sku='A1'", "Air Baru batch 6000")
+	r.want("SELECT string_agg(l.code||':'||i.price::float8, ' ' ORDER BY l.code) FROM price_list_items i JOIN price_lists l ON l.id=i.price_list_id", "2:6000 3:9000")
+	r.want("SELECT name||' '||source FROM customers WHERE code='C1'", "Lokal manual")
+	r.want("SELECT sap_sync_watermarks->>'items' FROM company_details", "2026-11-05 07:00:00")
+
+	// run gagal tidak memajukan penanda
+	r.fake.rows["Items"] = `[{"ItemCode":"A1","ItemName":"X","UpdateDate":"2026-11-09T00:00:00Z"}]`
+	r.fake.fail = "PriceLists"
+	r.delta()
+	r.want("SELECT status"+lastRun, "failed")
+	r.want("SELECT sap_sync_watermarks->>'items' FROM company_details", "2026-11-05 07:00:00")
+}
+
+func TestSchedule(t *testing.T) {
+	r := newRig(t)
+	check := func(label, expected string) {
+		t.Helper()
+		if err := sap.Schedule(context.Background(), r.pool); err != nil {
+			t.Fatal(err)
+		}
+		if got := r.one("SELECT count(*) FROM sap_sync_runs WHERE mode='delta'"); got != expected {
+			t.Errorf("%s: %s run, want %s", label, got, expected)
+		}
+	}
+	check("belum impor awal", "0")
+	r.exec("UPDATE company_details SET sap_initial_imported_at=now() at time zone 'utc', sap_last_synced_at=now() at time zone 'utc', sap_sync_interval_minutes=30")
+	check("interval belum lewat", "0")
+	r.exec("UPDATE company_details SET sap_last_synced_at=sap_last_synced_at - interval '31 minutes', sap_auto_sync=false")
+	check("otomatis dimatikan", "0")
+	r.exec("UPDATE company_details SET sap_auto_sync=true")
+	check("jatuh tempo", "1")
+	check("masih antre", "1")
+	r.exec("UPDATE sap_sync_runs SET status='failed'")
+	check("gagal tidak diulang sebelum interval", "1")
+	r.exec("UPDATE sap_sync_runs SET created_at=created_at - interval '31 minutes'")
+	check("diulang setelah interval", "2")
 }

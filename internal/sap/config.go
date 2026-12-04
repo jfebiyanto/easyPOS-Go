@@ -175,6 +175,7 @@ func Mount(b *crud.Binder, r chi.Router, key []byte, wake func()) {
 	r.With(b.Route("admin.company.test-sap")).Post("/sap/test", h.test)
 	r.With(b.Route("admin.sap-import.index")).Get("/sap/runs", h.runs)
 	r.With(b.Route("admin.sap-import.run")).Post("/sap/runs", h.startRun)
+	r.With(b.Route("admin.sap-import.sync-settings")).Put("/sap/sync-settings", h.syncSettings)
 	r.With(b.Route("admin.sap-import.cancel")).Post("/sap/runs/cancel", h.cancelRun)
 }
 

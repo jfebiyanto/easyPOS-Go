@@ -76,12 +76,14 @@ FROM sap_sync_runs WHERE company_id=$1 ORDER BY created_at DESC, id DESC LIMIT 5
 
 func (h *handler) runs(w http.ResponseWriter, r *http.Request) {
 	c := h.b.Ctx(r)
-	var imported *time.Time
-	var products, customers int
+	var imported, last *time.Time
+	var products, customers, interval int
+	var auto bool
 	active, err := Active(c.Ctx, c.Q, c.A.CompanyID)
 	if err == nil {
-		err = c.Q.QueryRow(c.Ctx, `SELECT sap_initial_imported_at, (SELECT count(*) FROM products WHERE company_id=$1),
-(SELECT count(*) FROM customers WHERE company_id=$1) FROM company_details WHERE id=$1`, c.A.CompanyID).Scan(&imported, &products, &customers)
+		err = c.Q.QueryRow(c.Ctx, `SELECT sap_initial_imported_at, sap_last_synced_at, sap_auto_sync, sap_sync_interval_minutes,
+(SELECT count(*) FROM products WHERE company_id=$1), (SELECT count(*) FROM customers WHERE company_id=$1)
+FROM company_details WHERE id=$1`, c.A.CompanyID).Scan(&imported, &last, &auto, &interval, &products, &customers)
 	}
 	var runs []runView
 	if err == nil {
@@ -92,6 +94,7 @@ func (h *handler) runs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, 200, map[string]any{"data": map[string]any{"active": active, "initial_imported_at": imported,
+		"last_synced_at": last, "auto_sync": auto, "interval_minutes": interval,
 		"products": products, "customers": customers, "runs": runs}})
 }
 
@@ -120,8 +123,8 @@ func (h *handler) startRun(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) queue(c *crud.Ctx, mode string) error {
-	if mode != "initial" {
-		return invalid("mode", "mode yang tersedia: initial.")
+	if mode != "initial" && mode != "delta" {
+		return invalid("mode", "mode yang tersedia: initial, delta.")
 	}
 	active, err := Active(c.Ctx, c.Q, c.A.CompanyID)
 	if err != nil {
@@ -135,8 +138,11 @@ func (h *handler) queue(c *crud.Ctx, mode string) error {
 		if err := tc.Q.QueryRow(tc.Ctx, "SELECT sap_initial_imported_at IS NOT NULL FROM company_details WHERE id=$1 FOR UPDATE", tc.A.CompanyID).Scan(&imported); err != nil {
 			return err
 		}
-		if imported {
+		if imported && mode == "initial" {
 			return crud.Conflict("Impor awal sudah pernah dijalankan.")
+		}
+		if !imported && mode == "delta" {
+			return crud.Conflict("Jalankan impor awal dulu.")
 		}
 		now := time.Now().UTC()
 		if _, err := tc.Q.Exec(tc.Ctx, `UPDATE sap_sync_runs SET status='failed', error='macet: tidak ada progres lebih dari 3 jam', finished_at=$2, updated_at=$2
@@ -158,6 +164,37 @@ VALUES ($1,$2,$3,'manual','queued',$4,$4)`, id, tc.A.CompanyID, mode, now)
 		}
 		return logRun(tc, "sap.import.started", "Memulai impor SAP B1", id)
 	})
+}
+
+func (h *handler) syncSettings(w http.ResponseWriter, r *http.Request) {
+	c := h.b.Ctx(r)
+	var in struct {
+		AutoSync bool `json:"auto_sync"`
+		Interval int  `json:"interval_minutes"`
+	}
+	if err := httpx.Decode(r, &in); err != nil {
+		httpx.Error(w, 422, "Body tidak valid.")
+		return
+	}
+	if in.Interval < 1 || in.Interval > 10080 {
+		crud.WriteErr(w, invalid("interval_minutes", "Isi 1 sampai 10080 menit."))
+		return
+	}
+	err := c.E.InTx(c, func(tc *crud.Ctx) error {
+		tag, err := tc.Q.Exec(tc.Ctx, `UPDATE company_details SET sap_auto_sync=$2, sap_sync_interval_minutes=$3, updated_at=$4
+WHERE id=$1 AND (sap_auto_sync, sap_sync_interval_minutes) IS DISTINCT FROM ($2, $3)`, tc.A.CompanyID, in.AutoSync, in.Interval, time.Now().UTC())
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		return audit.Log(tc.Ctx, tc.Q, audit.Entry{CompanyID: tc.A.CompanyID, ActorID: tc.A.UserID, ActorName: tc.A.Name, StoreID: tc.A.StoreID,
+			Action: "company.sap_sync_updated", SubjectType: "company", SubjectID: tc.A.CompanyID, Description: "Mengubah jadwal sinkronisasi SAP B1",
+			Properties: map[string]any{"auto_sync": in.AutoSync, "interval_minutes": in.Interval}})
+	})
+	if err != nil {
+		crud.WriteErr(w, err)
+		return
+	}
+	h.runs(w, r)
 }
 
 func (h *handler) cancelRun(w http.ResponseWriter, r *http.Request) {

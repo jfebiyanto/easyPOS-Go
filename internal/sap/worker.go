@@ -28,6 +28,9 @@ func StartWorker(ctx context.Context, pool *pgxpool.Pool, key []byte, log *slog.
 		tick := time.NewTicker(time.Minute)
 		defer tick.Stop()
 		for {
+			if err := Schedule(ctx, pool); err != nil && ctx.Err() == nil {
+				log.Error("sap: menjadwalkan sinkronisasi", "error", err)
+			}
 			for ctx.Err() == nil {
 				id, err := claim(ctx, pool)
 				if err != nil && ctx.Err() == nil {
@@ -49,6 +52,36 @@ func StartWorker(ctx context.Context, pool *pgxpool.Pool, key []byte, log *slog.
 		}
 	}()
 	return w
+}
+
+// Schedule mengantrekan sinkronisasi delta bagi company yang intervalnya sudah lewat. Run delta terakhir
+// ikut dihitung agar run gagal atau dibatalkan tidak diulang tiap menit.
+func Schedule(ctx context.Context, pool *pgxpool.Pool) error {
+	now := time.Now().UTC()
+	rows, err := pool.Query(ctx, `SELECT c.id FROM company_details c WHERE c.sap_enabled AND c.sap_auto_sync AND c.sap_initial_imported_at IS NOT NULL
+AND coalesce(c.sap_endpoint_url,'')<>'' AND coalesce(c.sap_db_name,'')<>'' AND coalesce(c.sap_username,'')<>'' AND coalesce(c.sap_password,'')<>''
+AND coalesce(c.sap_last_synced_at <= $1::timestamp - make_interval(mins => c.sap_sync_interval_minutes), true)
+AND NOT EXISTS(SELECT 1 FROM sap_sync_runs r WHERE r.company_id=c.id AND (r.status IN ('queued','running')
+OR r.mode='delta' AND r.created_at > $1::timestamp - make_interval(mins => c.sap_sync_interval_minutes)))`, now)
+	if err != nil {
+		return err
+	}
+	due, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return err
+	}
+	for _, company := range due {
+		id, err := uuid.NewV7()
+		if err != nil {
+			return err
+		}
+		// indeks unik sap_sync_runs_active menahan balapan dengan tombol manual
+		if _, err := pool.Exec(ctx, `INSERT INTO sap_sync_runs (id, company_id, mode, trigger, status, created_at, updated_at)
+VALUES ($1,$2,'delta','schedule','queued',$3,$3) ON CONFLICT DO NOTHING`, id, company, now); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func claim(ctx context.Context, pool *pgxpool.Pool) (id uuid.UUID, err error) {
