@@ -35,7 +35,7 @@ func TestFormat(t *testing.T) {
 }
 
 func TestDefaultPrefix(t *testing.T) {
-	for typ, want := range map[string]string{"stock_counting": "CNT", "stock_adjustment": "STO", "sales": "SAL"} {
+	for typ, want := range map[string]string{"stock_adjustment": "CNT", "sales": "SAL"} {
 		if got := defaultPrefix(typ); got != want {
 			t.Errorf("defaultPrefix(%s) = %s, want %s", typ, got, want)
 		}

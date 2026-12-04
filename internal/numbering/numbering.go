@@ -28,7 +28,6 @@ var Types = []Type{
 	{"stock_transfer_return", "Stock Transfer Return"},
 	{"goods_receipt", "Goods Receipt"},
 	{"goods_issue", "Goods Issue"},
-	{"stock_counting", "Stock Counting"},
 	{"purchase_order", "Purchase Order"},
 	{"purchase_receipt", "Purchase Receipt"},
 	{"purchase_return", "Purchase Return"},
@@ -48,7 +47,7 @@ func Known(t string) bool {
 }
 
 func defaultPrefix(t string) string {
-	if t == "stock_counting" {
+	if t == "stock_adjustment" {
 		return "CNT" // keputusan Januar 25 Nov 2026
 	}
 	if len(t) > 3 {
