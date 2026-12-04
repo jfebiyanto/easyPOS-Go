@@ -198,6 +198,10 @@ func (s *session) ensure(table, code, name string) (uuid.UUID, error) {
 }
 
 func (s *session) steps() []step {
+	partner := "CardCode,CardName,GroupCode,Phone1,Cellular,EmailAddress,Address,Valid,Frozen,U_SOL_RETAIL,UpdateDate,UpdateTime"
+	if s.unlinked {
+		partner += ",U_SOL_TRKY"
+	}
 	return []step{
 		{"tax_group", "VatGroups", nil, s.taxGroup, ""},
 		// Service Layer menolak UDF pada $select untuk Warehouses dan PriceLists, jadi baris penuh.
@@ -208,7 +212,7 @@ func (s *session) steps() []step {
 		{"unit", "UnitOfMeasurements", sel("Code,Name"), s.named("units", "Code", "Name", 20), ""},
 		{"customer_group", "BusinessPartnerGroups", url.Values{"$select": {"Code,Name"}, "$filter": {"Type eq 'bbpgt_CustomerGroup'"}},
 			s.named("customer_groups", "Code", "Name", 30, col{"source", "sap"}), ""},
-		{"customer", "BusinessPartners", s.onlyChanged("business_partners", url.Values{"$select": {"CardCode,CardName,GroupCode,Phone1,Cellular,EmailAddress,Address,Valid,Frozen,U_SOL_RETAIL,UpdateDate,UpdateTime"},
+		{"customer", "BusinessPartners", s.onlyChanged("business_partners", url.Values{"$select": {partner},
 			"$filter": {"CardType eq 'cCustomer'"}}), s.customer, ""},
 		{"item_master", "Items", s.onlyChanged("items", sel("ItemCode,ItemName,ItemsGroupCode,Manufacturer,InventoryUOM,SalesUnit,BarCode,Valid,Frozen,InventoryItem,ManageBatchNumbers,ManageSerialNumbers,UpdateDate,UpdateTime")), s.item, ""},
 		{"price_list", "PriceLists", nil, s.priceList, ""},
@@ -324,7 +328,9 @@ func (s *session) customer(row map[string]any) (string, error) {
 	if !s.initial {
 		// pelanggan yang dibuat di easyPOS tetap dikelola dari easyPOS
 		var manual bool
-		if err := s.Pool.QueryRow(s.ctx, "SELECT EXISTS(SELECT 1 FROM customers WHERE company_id=$1 AND code=$2 AND source='manual')", s.company, code).Scan(&manual); err != nil || manual {
+		// U_SOL_TRKY: BP buatan easyPOS yang CardCode-nya belum sempat tersimpan
+		if err := s.Pool.QueryRow(s.ctx, "SELECT EXISTS(SELECT 1 FROM customers WHERE company_id=$1 AND source='manual' AND (code=$2 OR id::text=$3))",
+			s.company, code, str(row["U_SOL_TRKY"])).Scan(&manual); err != nil || manual {
 			return skipped, err
 		}
 	}

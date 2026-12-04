@@ -138,7 +138,13 @@ const stores: CrudConfig = {
     active,
   ],
 }
-export const StoresPage = ({ me }: { me: Me }) => <CrudPage me={me} cfg={stores} />
+const sapStores: CrudConfig = {
+  ...stores,
+  fields: stores.fields.map((f) => (f.name === 'default_customer_id'
+    ? { ...f, ref: { ...f.ref!, path: `${f.ref!.path}&is_retail=true` }, hint: 'Hanya pelanggan retail dari SAP B1.' }
+    : f)),
+}
+export const StoresPage = ({ me }: { me: Me }) => <CrudPage me={me} cfg={me.permissions['admin.sap-import.index']?.visible ? sapStores : stores} />
 
 /* ---------- Pengguna (+ reset password) ---------- */
 function ResetPassword({ rec }: { rec: Row }) {

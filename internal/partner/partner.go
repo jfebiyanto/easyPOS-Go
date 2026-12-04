@@ -11,6 +11,7 @@ import (
 
 	"github.com/jfebiyanto/easyPOS-Go/internal/crud"
 	"github.com/jfebiyanto/easyPOS-Go/internal/platform/validate"
+	"github.com/jfebiyanto/easyPOS-Go/internal/sap"
 )
 
 const (
@@ -40,7 +41,7 @@ func noDeleteSAP(r crud.Record) string {
 
 var CustomerGroups = crud.Resource{
 	Path: "customer-groups", Table: "customer_groups", Entity: "customer_group", Noun: "Grup pelanggan", Key: "admin.customer-groups",
-	Search: []string{"code", "name"}, Order: "t.code",
+	Search: []string{"code", "name"}, Order: "t.code", Filters: []string{"source"},
 	Fields: []crud.Field{
 		crud.S("code", "Kode", 30).Req().Uniq(),
 		crud.S("name", "Nama", 150).Req(),
@@ -74,7 +75,7 @@ var CustomerGroups = crud.Resource{
 
 var Customers = crud.Resource{
 	Path: "customers", Table: "customers", Entity: "customer", Noun: "Pelanggan", Key: "admin.customers", Show: true,
-	Search: []string{"code", "name", "phone"}, Order: "lower(t.name)", Filters: []string{"customer_group_id", "is_member"},
+	Search: []string{"code", "name", "phone"}, Order: "lower(t.name)", Filters: []string{"customer_group_id", "is_member", "is_retail"},
 	Fields: []crud.Field{
 		// Kode diisi manual oleh user (atau dari impor SAP di fase 2); sengaja tidak dibuat otomatis.
 		crud.S("code", "Kode", 30).Uniq(),
@@ -87,15 +88,35 @@ var Customers = crud.Resource{
 		crud.B("is_active", "Aktif", true),
 		crud.S("source", "Sumber", 10).RO(),
 		crud.B("is_retail", "Retail SAP", false).RO(),
+		crud.S("sap_sync_status", "Status SAP", 10).RO(),
+		crud.S("sap_sync_error", "Pesan SAP", 500).RO(),
+		crud.Ts("sap_synced_at", "Terkirim ke SAP").RO(),
 	},
 	Expand: []crud.Expand{{Field: "customer_group_id", As: "customer_group", Table: "customer_groups"}},
-	Validate: func(c *crud.Ctx, m, old crud.Record, _ map[string]any, _ validate.Errors) error {
+	Validate: func(c *crud.Ctx, m, old crud.Record, _ map[string]any, errs validate.Errors) error {
+		active, err := sap.Active(c.Ctx, c.Q, c.A.CompanyID)
+		if err != nil {
+			return err
+		}
+		// selama integrasi aktif hanya grup dari SAP yang bisa dipasang
+		if g := m["customer_group_id"]; active && g != nil && (old == nil || old["source"] != sourceSAP && old["customer_group_id"] != g) {
+			var local bool
+			if err := c.Q.QueryRow(c.Ctx, "SELECT EXISTS(SELECT 1 FROM customer_groups WHERE company_id=$1 AND id=$2::uuid AND source<>'sap')", c.A.CompanyID, g).Scan(&local); err != nil {
+				return err
+			}
+			if local {
+				errs.Add("customer_group_id", "Pilih grup pelanggan dari SAP B1.")
+			}
+		}
+		if old != nil && old["sap_synced_at"] != nil && fmt.Sprint(m["code"]) != fmt.Sprint(old["code"]) && old["source"] != sourceSAP {
+			errs.Add("code", "Kode tidak bisa diubah.")
+		}
 		if old == nil {
 			if m["customer_group_id"] != nil {
 				return nil
 			}
 			var id string
-			err := c.Q.QueryRow(c.Ctx, "SELECT id::text FROM customer_groups WHERE company_id=$1 AND is_default AND is_active LIMIT 1", c.A.CompanyID).Scan(&id)
+			err := c.Q.QueryRow(c.Ctx, "SELECT id::text FROM customer_groups WHERE company_id=$1 AND is_default AND is_active AND (NOT $2 OR source='sap') LIMIT 1", c.A.CompanyID, active).Scan(&id)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil
 			}
@@ -117,6 +138,9 @@ var Customers = crud.Resource{
 			return nil, nil
 		}
 		return map[string]any{"joined_at": time.Now().UTC()}, nil
+	},
+	AfterSave: func(c *crud.Ctx, id string, m, old crud.Record, _ map[string]any) error {
+		return sap.MarkCustomer(c, id, m, old)
 	},
 	CanDelete: func(_ *crud.Ctx, r crud.Record) (string, error) { return noDeleteSAP(r), nil },
 }

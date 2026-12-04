@@ -17,6 +17,7 @@ import (
 	"github.com/jfebiyanto/easyPOS-Go/internal/identity"
 	"github.com/jfebiyanto/easyPOS-Go/internal/platform/httpx"
 	"github.com/jfebiyanto/easyPOS-Go/internal/platform/validate"
+	"github.com/jfebiyanto/easyPOS-Go/internal/sap"
 )
 
 var Company = crud.Resource{
@@ -188,10 +189,18 @@ var Stores = crud.Resource{
 		if cust == nil || (old != nil && old["default_customer_id"] == cust) {
 			return nil
 		}
-		var ok bool // port StoreController: pelanggan default gerai = pelanggan retail, bukan member
-		err := c.Q.QueryRow(c.Ctx, "SELECT is_active AND NOT is_member FROM customers WHERE company_id=$1 AND id=$2::uuid", c.A.CompanyID, cust).Scan(&ok)
-		if err == nil && !ok {
+		var ok, retail bool // port StoreController: pelanggan default gerai = pelanggan retail, bukan member
+		err := c.Q.QueryRow(c.Ctx, "SELECT is_active AND NOT is_member, is_retail FROM customers WHERE company_id=$1 AND id=$2::uuid", c.A.CompanyID, cust).Scan(&ok, &retail)
+		if err != nil {
+			return err
+		}
+		if !ok {
 			errs.Add("default_customer_id", "Pelanggan default harus aktif dan bukan member.")
+			return nil
+		}
+		active, err := sap.Active(c.Ctx, c.Q, c.A.CompanyID)
+		if err == nil && active && !retail {
+			errs.Add("default_customer_id", "Saat integrasi SAP aktif, pilih pelanggan retail dari SAP B1.")
 		}
 		return err
 	},

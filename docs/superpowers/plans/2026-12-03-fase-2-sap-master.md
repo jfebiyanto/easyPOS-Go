@@ -59,6 +59,6 @@ Pemetaan: `SapImportService` + T2.2. Satu run aktif dijamin indeks unik parsial 
 - [x] Tes: tingkat harga, relasi grup, tanggal zona waktu, baris tak didukung, nonaktif saat hilang. Implementasi + halaman Promosi. Commit.
 
 ### Task 5: Pelanggan ke SAP (T2.5) dan penutup
-- [ ] Tes: series retail, idempoten `U_SOL_TRKY`, PATCH, gagal + kirim ulang, aturan grup SAP dan default retail. Implementasi + UI. `docs/tasks/fase-2-laporan.md`, CLAUDE.md. Commit.
+- [x] Tes: series retail, idempoten `U_SOL_TRKY`, PATCH, gagal + kirim ulang, aturan grup SAP dan default retail. Implementasi + UI. `docs/tasks/fase-2-laporan.md`, CLAUDE.md. Commit.
 
 Detail langkah task 2 sampai 5 dipertajam setelah smoke test koneksi task 1 terhadap SAP asli.

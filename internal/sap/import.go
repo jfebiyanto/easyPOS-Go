@@ -75,6 +75,7 @@ type session struct {
 	ctx                context.Context
 	run, company       uuid.UUID
 	initial            bool
+	unlinked           bool // ada pelanggan easyPOS yang menunggu CardCode
 	today              string
 	loc                *time.Location // zona waktu company
 	seenRefs           []string       // sap_ref diskon yang masih ada di SAP pada objek berjalan
@@ -94,8 +95,9 @@ func (im Importer) Run(ctx context.Context, runID uuid.UUID) error {
 	var mode, tz string
 	var marksRaw string
 	var lastSync *time.Time
-	err := im.Pool.QueryRow(ctx, `SELECT r.company_id, r.mode, c.timezone, coalesce(c.sap_sync_watermarks::text,'{}'), c.sap_last_synced_at
-FROM sap_sync_runs r JOIN company_details c ON c.id=r.company_id WHERE r.id=$1 AND r.status='running'`, runID).Scan(&s.company, &mode, &tz, &marksRaw, &lastSync)
+	err := im.Pool.QueryRow(ctx, `SELECT r.company_id, r.mode, c.timezone, coalesce(c.sap_sync_watermarks::text,'{}'), c.sap_last_synced_at,
+EXISTS(SELECT 1 FROM customers x WHERE x.company_id=c.id AND x.source='manual' AND x.sap_sync_status='pending' AND x.sap_synced_at IS NULL)
+FROM sap_sync_runs r JOIN company_details c ON c.id=r.company_id WHERE r.id=$1 AND r.status='running'`, runID).Scan(&s.company, &mode, &tz, &marksRaw, &lastSync, &s.unlinked)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}

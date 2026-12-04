@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -87,7 +88,8 @@ func (im Importer) Push(ctx context.Context) error {
 SELECT 1 FROM units WHERE company_id=c.id AND sap_push_status='pending'
 UNION ALL SELECT 1 FROM product_groups WHERE company_id=c.id AND sap_push_status='pending'
 UNION ALL SELECT 1 FROM brands WHERE company_id=c.id AND sap_push_status='pending'
-UNION ALL SELECT 1 FROM products WHERE company_id=c.id AND sap_push_status='pending')`)
+UNION ALL SELECT 1 FROM products WHERE company_id=c.id AND sap_push_status='pending'
+UNION ALL SELECT 1 FROM customers WHERE company_id=c.id AND sap_sync_status='pending' AND source='manual')`)
 	if err != nil {
 		return err
 	}
@@ -121,12 +123,16 @@ func (s *session) push() error {
 		defer cancel()
 		s.client.Logout(out)
 	}()
-	for _, table := range pushTables {
-		code, name := "code", "name"
-		if table == "products" {
-			code = "sku"
+	for _, table := range append(slices.Clone(pushTables), "customers") {
+		query := "SELECT id, sap_push_op, code, name, updated_at FROM " + table + " WHERE company_id=$1 AND sap_push_status='pending' ORDER BY id"
+		switch table {
+		case "products":
+			query = strings.Replace(query, "code", "sku", 1)
+		case "customers":
+			query = `SELECT id, CASE WHEN sap_synced_at IS NULL THEN 'create' ELSE 'update' END, coalesce(code,''), name, updated_at
+FROM customers WHERE company_id=$1 AND sap_sync_status='pending' AND source='manual' ORDER BY id`
 		}
-		rows, err := s.Pool.Query(s.ctx, fmt.Sprintf("SELECT id, sap_push_op, %s, %s, updated_at FROM %s WHERE company_id=$1 AND sap_push_status='pending' ORDER BY id", code, name, table), s.company)
+		rows, err := s.Pool.Query(s.ctx, query, s.company)
 		if err != nil {
 			return err
 		}
@@ -156,6 +162,8 @@ func (s *session) send(p pending) error {
 		err = s.sendNamed(p, "ItemGroups", "Number", "GroupName")
 	case "brands":
 		err = s.sendNamed(p, "Manufacturers", "Code", "ManufacturerName")
+	case "customers":
+		err = s.sendCustomer(p)
 	default:
 		err = s.sendItem(p)
 	}
@@ -169,7 +177,7 @@ func (s *session) send(p pending) error {
 	case isRefusal(err):
 		s.Log.Warn("sap kirim: ditolak", "tabel", p.table, "kode", p.code, "alasan", err.Error())
 		msg := err.Error()
-		if p.op == "update" {
+		if p.op == "update" && p.table != "customers" { // pelanggan tetap menyimpan nilai easyPOS
 			if e := s.setPush(p, "failed", msg, ""); e != nil {
 				return e
 			}
@@ -192,7 +200,11 @@ func (s *session) send(p pending) error {
 }
 
 func (s *session) setPush(p pending, status string, msg any, cond string, extra ...any) error {
-	_, err := s.Pool.Exec(s.ctx, "UPDATE "+p.table+" SET sap_push_status=$2, sap_push_error=$3 WHERE id=$1"+cond, append([]any{p.id, status, msg}, extra...)...)
+	columns := " SET sap_push_status=$2, sap_push_error=$3 WHERE id=$1"
+	if p.table == "customers" {
+		columns = " SET sap_sync_status=$2, sap_sync_error=$3 WHERE id=$1"
+	}
+	_, err := s.Pool.Exec(s.ctx, "UPDATE "+p.table+columns+cond, append([]any{p.id, status, msg}, extra...)...)
 	return err
 }
 
@@ -257,7 +269,9 @@ func (s *session) sendNamed(p pending, resource, key, nameField string) error {
 	return err
 }
 
-func itemPath(sku string) string { return "Items(" + url.PathEscape(quote(sku)) + ")" }
+func pathKey(v string) string { return url.PathEscape(quote(v)) }
+
+func itemPath(sku string) string { return "Items(" + pathKey(sku) + ")" }
 
 func yes(b bool) string {
 	if b {

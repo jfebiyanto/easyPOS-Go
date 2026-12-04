@@ -1,5 +1,5 @@
 import type { Me } from '../../shared/api'
-import { ActiveBadge, CrudPage, type CrudConfig } from '../../shared/ui/CrudPage'
+import { ActiveBadge, CrudPage, SapStatus, type CrudConfig } from '../../shared/ui/CrudPage'
 import type { FieldDef, Row } from '../../shared/ui/crudLogic'
 
 const active: FieldDef = { name: 'is_active', label: 'Aktif', type: 'switch', default: true }
@@ -53,4 +53,23 @@ const customers: CrudConfig = {
   canDelete: notFromSap,
   wide: true,
 }
-export const CustomersPage = ({ me }: { me: Me }) => <CrudPage me={me} cfg={customers} />
+const sapGroupRef = { ...groupRef, path: '/api/customer-groups?source=sap' }
+// saat integrasi SAP aktif: hanya grup SAP, kode diisi SAP, dan status kirim ditampilkan
+const sapCustomers: CrudConfig = {
+  ...customers,
+  columns: [...customers.columns, {
+    key: 'sap_sync_status', label: 'SAP',
+    render: (r) => (r.source !== 'sap' && !r.sap_sync_status
+      ? <span className="block max-w-64 text-xs text-muted">Belum dikirim. Simpan ulang untuk mengirim.</span>
+      : <SapStatus status={r.sap_sync_status} error={r.sap_sync_error} />),
+  }],
+  fields: [
+    ...customers.fields.map((f): FieldDef => {
+      if (f.name === 'code') return { ...f, hint: 'Diganti CardCode dari SAP setelah terkirim, lalu terkunci.', disabledWhen: (v) => !!v.sap_synced_at }
+      if (f.name === 'customer_group_id') return { ...f, ref: sapGroupRef, hint: 'Grup dari SAP B1. Saat tambah, kosong = grup default.' }
+      return f
+    }),
+    { name: 'sap_synced_at', label: '', type: 'text', noPayload: true, showWhen: () => false },
+  ],
+}
+export const CustomersPage = ({ me }: { me: Me }) => <CrudPage me={me} cfg={me.permissions['admin.sap-import.index']?.visible ? sapCustomers : customers} />
