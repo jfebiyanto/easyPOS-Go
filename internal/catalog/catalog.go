@@ -17,7 +17,7 @@ var Units = crud.Resource{
 	Path: "units", Table: "units", Entity: "unit", Noun: "Satuan", Key: "admin.units",
 	Search: []string{"code", "name"}, Order: "t.code",
 	Fields: []crud.Field{
-		crud.S("code", "Kode", 20).Req().Uniq(),
+		crud.S("code", "Kode", 20).Req().Uniq().Once(),
 		crud.S("name", "Nama", 100).Req(),
 		crud.B("is_active", "Aktif", true),
 	},
@@ -27,7 +27,7 @@ var ProductGroups = crud.Resource{
 	Path: "product-groups", Table: "product_groups", Entity: "product_group", Noun: "Grup produk", Key: "admin.groups",
 	Search: []string{"code", "name"}, Order: "t.code",
 	Fields: []crud.Field{
-		crud.S("code", "Kode", 30).Req().Uniq(),
+		crud.S("code", "Kode", 30).Req().Uniq().Once(),
 		crud.S("name", "Nama", 150).Req(),
 		crud.S("description", "Deskripsi", 500),
 		crud.B("is_active", "Aktif", true),
@@ -38,7 +38,7 @@ var Brands = crud.Resource{
 	Path: "brands", Table: "brands", Entity: "brand", Noun: "Merek", Key: "admin.brands",
 	Search: []string{"code", "name"}, Order: "t.code",
 	Fields: []crud.Field{
-		crud.S("code", "Kode", 30).Req().Uniq(),
+		crud.S("code", "Kode", 30).Req().Uniq().Once(),
 		crud.S("name", "Nama", 150).Req(),
 		crud.B("is_active", "Aktif", true),
 	},

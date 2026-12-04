@@ -30,7 +30,7 @@ var Products = crud.Resource{
 		crud.U("product_group_id", "Grup produk", "product_groups").Req(),
 		crud.U("brand_id", "Merek", "brands"),
 		crud.U("unit_id", "Satuan dasar", "units").Req(),
-		crud.S("sku", "SKU", 40).Req().Uniq(),
+		crud.S("sku", "SKU", 40).Req().Uniq().Once(),
 		crud.S("barcode", "Barcode", 60).Uniq(),
 		crud.S("name", "Nama", 150).Req(),
 		crud.S("description", "Deskripsi", 500),

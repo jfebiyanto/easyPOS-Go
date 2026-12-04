@@ -34,6 +34,8 @@ export type FieldDef = {
   /** Opsi dari API daftar (per_page=100). value default = id. */
   ref?: { path: string; value?: string; label: (r: Row) => string }
   createOnly?: boolean
+  /** Terisi saat dibuat, terkunci saat edit. */
+  lockOnEdit?: boolean
   showWhen?: (v: Values) => boolean
   /** Nonaktif (read-only) secara kondisional. */
   disabledWhen?: (v: Values) => boolean

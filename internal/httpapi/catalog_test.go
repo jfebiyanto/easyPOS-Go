@@ -192,3 +192,19 @@ func TestListSort(t *testing.T) {
 		}
 	}
 }
+
+func TestKodeTidakBisaDiubah(t *testing.T) {
+	e := setup(t)
+	owner := e.bearer("owner")
+	for path, body := range map[string]m{"units": {"code": "PCS", "name": "Pcs"}, "brands": {"code": "BR", "name": "Merek"}, "product-groups": {"code": "GR", "name": "Grup"}} {
+		id := data(t, e.want(e.do("POST", "/api/"+path, owner, false, body), 201))["id"].(string)
+		e.want(e.do("PUT", "/api/"+path+"/"+id, owner, false, m{"code": body["code"], "name": "Baru"}), 200)
+		if r := e.do("PUT", "/api/"+path+"/"+id, owner, false, m{"code": "LAIN", "name": "Baru"}); r.Code != 422 || !errField(r, "code") {
+			t.Errorf("%s: ganti kode harus ditolak: %d %v", path, r.Code, r.Body)
+		}
+	}
+	p := e.product(owner, "SKU-1")
+	if r := e.do("PUT", "/api/products/"+p, owner, false, m{"sku": "SKU-2"}); r.Code != 422 || !errField(r, "sku") {
+		t.Errorf("ganti SKU harus ditolak: %d %v", r.Code, r.Body)
+	}
+}

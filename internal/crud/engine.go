@@ -429,6 +429,10 @@ func (e *Engine) Parse(c *Ctx, r *Resource, in map[string]any, old Record) (Reco
 			errs.Add(f.Name, msg)
 			continue
 		}
+		if f.Fixed && old != nil && fmt.Sprint(val) != fmt.Sprint(old[f.Name]) {
+			errs.Add(f.Name, "Kode tidak bisa diubah.")
+			continue
+		}
 		merged[f.Name] = val
 	}
 	for _, f := range r.Fields {

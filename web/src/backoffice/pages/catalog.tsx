@@ -12,7 +12,7 @@ const units: CrudConfig = {
   title: 'Satuan', noun: 'satuan', path: '/api/units', permKey: 'admin.units.index',
   columns: [{ key: 'code', label: 'Kode' }, { key: 'name', label: 'Nama' }, activeCol],
   fields: [
-    { name: 'code', label: 'Kode', type: 'text', required: true, maxLength: 20, hint: 'Mis. PCS, DUS.' },
+    { name: 'code', label: 'Kode', type: 'text', required: true, lockOnEdit: true, maxLength: 20, hint: 'Mis. PCS, DUS.' },
     { name: 'name', label: 'Nama', type: 'text', required: true, maxLength: 100 },
     active,
   ],
@@ -24,7 +24,7 @@ const productGroups: CrudConfig = {
   title: 'Grup Produk', noun: 'grup produk', path: '/api/product-groups', permKey: 'admin.groups.index',
   columns: [{ key: 'code', label: 'Kode' }, { key: 'name', label: 'Nama' }, { key: 'description', label: 'Deskripsi', render: (r) => r.description ?? '—' }, activeCol],
   fields: [
-    { name: 'code', label: 'Kode', type: 'text', required: true, maxLength: 30 },
+    { name: 'code', label: 'Kode', type: 'text', required: true, lockOnEdit: true, maxLength: 30 },
     { name: 'name', label: 'Nama', type: 'text', required: true, maxLength: 150 },
     { name: 'description', label: 'Deskripsi', type: 'textarea', maxLength: 500 },
     active,
@@ -36,7 +36,7 @@ const brands: CrudConfig = {
   title: 'Merek', noun: 'merek', path: '/api/brands', permKey: 'admin.brands.index',
   columns: [{ key: 'code', label: 'Kode' }, { key: 'name', label: 'Nama' }, activeCol],
   fields: [
-    { name: 'code', label: 'Kode', type: 'text', required: true, maxLength: 30 },
+    { name: 'code', label: 'Kode', type: 'text', required: true, lockOnEdit: true, maxLength: 30 },
     { name: 'name', label: 'Nama', type: 'text', required: true, maxLength: 150 },
     active,
   ],

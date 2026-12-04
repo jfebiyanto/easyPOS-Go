@@ -40,6 +40,7 @@ type Field struct {
 	PatternMsg  string
 	Virtual     bool // divalidasi tapi tidak ditulis ke kolom tabel (ditangani hook)
 	ReadOnly    bool // hanya keluar (mis. sap_*), tidak pernah ditulis dari API
+	Fixed       bool // hanya bisa diisi saat dibuat (kode yang dipakai mencocokkan ke SAP)
 	Default     any
 	HasDefault  bool
 }
@@ -69,6 +70,7 @@ func Ts(name, label string) Field { return Field{Name: name, Label: label, Kind:
 
 func (f Field) Req() Field                { f.Required = true; return f }
 func (f Field) Uniq() Field               { f.Unique = true; return f }
+func (f Field) Once() Field               { f.Fixed = true; return f }
 func (f Field) Up() Field                 { f.Upper = true; return f }
 func (f Field) Mail() Field               { f.Email = true; return f }
 func (f Field) Virt() Field               { f.Virtual = true; return f }

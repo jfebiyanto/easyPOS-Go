@@ -92,7 +92,7 @@ export function RecordForm({ fields, values, errors, onChange, isCreate, disable
       {fields.map((f) => {
         if ((f.createOnly && !isCreate) || (f.showWhen && !f.showWhen(values))) return null
         if (tab && (f.tab ?? first) !== tab) return null
-        const off = disabled || !!f.disabledWhen?.(values)
+        const off = disabled || (!!f.lockOnEdit && !isCreate) || !!f.disabledWhen?.(values)
         const v = values[f.name]
         const set = (x: unknown) => { if (blurErrors[f.name]) setBlurErrors((p) => ({ ...p, [f.name]: '' })); onChange(f.name, x) }
         const err = errors[f.name] || blurErrors[f.name]
