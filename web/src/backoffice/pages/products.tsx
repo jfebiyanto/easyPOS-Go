@@ -97,7 +97,7 @@ function ImageField({ record, disabled, refresh }: CustomCtx) {
 
 export const productFields: FieldDef[] = [
   { name: 'product_group_id', label: 'Grup produk', type: 'select', required: true, ref: { path: '/api/product-groups', label: codeName }, tab: TAB_GENERAL },
-  { name: 'brand_id', label: 'Merek', type: 'select', ref: { path: '/api/brands', label: codeName }, tab: TAB_GENERAL },
+  { name: 'brand_id', label: 'Merek', type: 'select', ref: { path: '/api/brands', label: (r) => r.name }, tab: TAB_GENERAL },
   { name: 'sku', label: 'SKU', type: 'text', required: true, lockOnEdit: true, maxLength: 40, tab: TAB_GENERAL },
   { name: 'name', label: 'Nama', type: 'text', required: true, maxLength: 150, tab: TAB_GENERAL },
   { name: 'barcode', label: 'Barcode utama', type: 'text', maxLength: 60, hint: 'Barcode satuan dasar.', tab: TAB_GENERAL },

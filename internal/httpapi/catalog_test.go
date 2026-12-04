@@ -237,3 +237,21 @@ func TestSAPAktifHargaDanAntrean(t *testing.T) {
 		t.Fatalf("merek baru harus antre: %v", d)
 	}
 }
+
+func TestMerekTanpaKode(t *testing.T) {
+	e := setup(t)
+	owner := e.bearer("owner")
+	var codes []any
+	for _, n := range []string{"Zeta", "Alfa"} {
+		d := data(t, e.want(e.do("POST", "/api/brands", owner, false, m{"name": n}), 201))
+		codes = append(codes, d["code"])
+		e.want(e.do("PUT", "/api/brands/"+d["id"].(string), owner, false, m{"name": n, "is_active": true}), 200)
+	}
+	if codes[0] == "" || codes[0] == codes[1] {
+		t.Fatalf("kode otomatis: %v", codes)
+	}
+	list := e.want(e.do("GET", "/api/brands", owner, false, nil), 200).Body["data"].([]any)
+	if list[0].(map[string]any)["name"] != "Alfa" {
+		t.Fatalf("urut nama: %v", list)
+	}
+}

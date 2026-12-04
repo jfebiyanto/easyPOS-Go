@@ -34,9 +34,8 @@ export const ProductGroupsPage = ({ me }: { me: Me }) => <CrudPage me={me} cfg={
 
 const brands: CrudConfig = {
   title: 'Merek', noun: 'merek', path: '/api/brands', permKey: 'admin.brands.index',
-  columns: [{ key: 'code', label: 'Kode' }, { key: 'name', label: 'Nama' }, activeCol, sapColumn],
+  columns: [{ key: 'name', label: 'Nama' }, activeCol, sapColumn],
   fields: [
-    { name: 'code', label: 'Kode', type: 'text', required: true, lockOnEdit: true, maxLength: 30, hint: 'Bila SAP aktif, kode data baru diganti nomor dari SAP.' },
     { name: 'name', label: 'Nama', type: 'text', required: true, maxLength: 150 },
     active,
   ],

@@ -50,13 +50,25 @@ var ProductGroups = crud.Resource{
 
 var Brands = crud.Resource{
 	Path: "brands", Table: "brands", Entity: "brand", Noun: "Merek", Key: "admin.brands",
-	Search: []string{"code", "name"}, Order: "t.code",
+	Search: []string{"code", "name"}, Order: "t.name",
 	Fields: []crud.Field{
-		crud.S("code", "Kode", 30).Req().Uniq().Once(),
+		crud.S("code", "Kode", 30).Uniq().Once(),
 		crud.S("name", "Nama", 150).Req(),
 		crud.B("is_active", "Aktif", true),
 		crud.S("sap_push_status", "Status SAP", 10).RO(),
 		crud.S("sap_push_error", "Pesan SAP", 500).RO(),
+	},
+	// kode merek tidak ditampilkan (nomor internal SAP); dibuatkan bila tidak dikirim
+	Validate: func(_ *crud.Ctx, m, old crud.Record, _ map[string]any, _ validate.Errors) error {
+		if old != nil || m["code"] != nil {
+			return nil
+		}
+		id, err := uuid.NewV7()
+		if err != nil {
+			return err
+		}
+		m["code"] = "M-" + id.String()[24:] // 12 hex terakhir UUID v7 = acak
+		return nil
 	},
 	AfterSave: pushToSAP("brands"),
 }
