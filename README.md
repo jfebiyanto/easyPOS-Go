@@ -1,36 +1,56 @@
-# easyPOS (Go)
+# easyPOS-Go
 
-Backend Go + PostgreSQL untuk easyPOS SaaS (lihat PRD v1.6). Satu binary melayani API dan frontend.
+POS + backoffice dengan Go dan React. Fase 0 = fondasi: skema DB, login/sesi, matriks akses, penomoran,
+Konfigurasi Sistem, dan shell frontend (Backoffice + POS).
 
-## Deploy ke VPS (Ubuntu) — satu perintah
+## Prasyarat
+Go >= 1.25, Node >= 20, Docker Desktop. (Opsional: `sqlc` untuk regenerasi kode query.)
 
-```bash
-git clone https://github.com/jfebiyanto/easyPOS-Go.git && cd easyPOS-Go
-./deploy/install.sh                              # akses lewat IP (HTTP)
-# atau dengan domain + HTTPS otomatis:
-EASYPOS_DOMAIN=pos.contoh.com ./deploy/install.sh
+## Menjalankan lokal (Windows / PowerShell)
+```powershell
+Copy-Item .env.example .env          # lalu muat variabelnya; lihat catatan di bawah
+docker compose up -d db              # Postgres 16 di port 5433
+go run ./cmd/easypos migrate up
+go run ./cmd/easypos create-owner --company "PT Contoh" --store-code UTM --store-name "Gerai Utama" --username owner --password "GantiIni123"
+npm --prefix web install
+npm --prefix web run build
+go run ./cmd/easypos serve
 ```
+Buka http://localhost:8080/backoffice/ (POS: http://localhost:8080/pos/).
 
-Tambahkan `DEMO=1` di depan perintah untuk memuat data contoh (gerai, 14 produk, user `manager` dan `kasir`, password `demo1234`).
-Skrip memasang Docker bila belum ada, membuat `.env` dengan password acak, membangun dan menjalankan
-Postgres + aplikasi + Caddy, lalu mencetak URL dan login Owner. Update: `git pull && ./deploy/install.sh`.
-Backup database: `docker compose exec db pg_dump -U easypos easypos > backup.sql`.
-
-## Development
-
-```bash
-cp .env.example .env   # lalu export variabelnya, butuh Postgres lokal
-make run
-make test              # butuh EASYPOS_TEST_DATABASE_URL / TESTDB
+Go tidak membaca file `.env` sendiri; `scripts/dev.ps1` memuat `.env` ke environment lalu menjalankan perintah:
+```powershell
+.\scripts\dev.ps1 migrate up
+.\scripts\dev.ps1 serve
 ```
+(Tanpa skrip, set manual: `$env:EASYPOS_DATABASE_URL = "postgres://easypos:easypos@localhost:5433/easypos?sslmode=disable"`.)
 
-## Yang sudah bisa dipakai
+Pengembangan frontend dengan hot reload: jalankan `serve` di satu terminal dan `npm --prefix web run dev` di terminal lain
+(Vite mem-proxy `/api` ke `localhost:8080`).
 
-| Peran | Layar |
-|---|---|
-| Kasir | POS: scan/cari produk, keranjang, bayar tunai/QRIS/EDC (multi metode), kembalian, struk cetak, daftar transaksi hari ini, tombol F3/F5/F6/F8/F9/F11/F12 |
-| Store Manager | Produk (tambah/ubah, SKU tidak bisa diubah), Stok (penyesuaian per gerai), Laporan penjualan |
-| Owner | Sama dengan Store Manager, lintas gerai |
+## Tes
+```powershell
+docker exec easypos-go-db-1 psql -U easypos -d postgres -c "CREATE DATABASE easypos_test"   # sekali saja
+$env:EASYPOS_TEST_DATABASE_URL = "postgres://easypos:easypos@localhost:5433/easypos_test?sslmode=disable"
+go vet ./...
+go test ./...
+npm --prefix web test
+```
+Tes integrasi membuat database sementara di server tersebut dan menghapusnya setelah selesai.
+Tanpa `EASYPOS_TEST_DATABASE_URL`, tes yang butuh DB dilewati.
 
-Aturan yang sudah ditegakkan di server: harga dihitung server (bukan dari klien), PPN dijumlah lalu dibulatkan 2 desimal di dokumen,
-checkout idempoten lewat `client_uuid`, stok tidak bisa terjual melebihi saldo (aman untuk checkout bersamaan), ledger stok append-only.
+## Konfigurasi (environment)
+| Variabel | Default | Keterangan |
+|---|---|---|
+| `EASYPOS_DATABASE_URL` | (wajib) | URL Postgres |
+| `EASYPOS_HTTP_ADDR` | `:8080` | alamat server |
+| `EASYPOS_APP_TIMEZONE` | `Asia/Jakarta` | zona waktu penomoran |
+| `EASYPOS_ENV` | `dev` | `dev` atau `prod` |
+| `EASYPOS_COOKIE_SECURE` | `false` | set `true` di balik HTTPS |
+
+## API singkat (Fase 0)
+`POST /api/auth/login` · `GET /api/auth/me` · `POST /api/auth/logout` · `GET /api/stores/accessible` ·
+`POST /api/session/store` · `GET|PUT /api/settings` · `GET|PUT /api/numberings` · `POST /api/numberings/{type}/next`.
+Token kompatibel Laravel Sanctum (`{id}|{token}`); klien backoffice/pos memakai cookie httpOnly + header `X-EasyPOS-Client: 1`.
+
+Aturan untuk agen/pengembang: lihat `CLAUDE.md`. Spesifikasi fase: `docs/tasks/`.

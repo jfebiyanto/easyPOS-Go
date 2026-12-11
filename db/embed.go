@@ -1,4 +1,4 @@
-// Package db embeds the SQL migrations so they ship inside the binary.
+// Package db menyematkan migration goose ke dalam biner.
 package db
 
 import "embed"

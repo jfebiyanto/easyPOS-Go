@@ -1,18 +1,7 @@
-// Package web embeds the built frontend (web/dist).
+// Package web menyematkan hasil build frontend (web/dist).
 package web
 
-import (
-	"embed"
-	"io/fs"
-)
+import "embed"
 
 //go:embed all:dist
-var dist embed.FS
-
-func Dist() fs.FS {
-	sub, err := fs.Sub(dist, "dist")
-	if err != nil {
-		panic(err)
-	}
-	return sub
-}
+var Dist embed.FS

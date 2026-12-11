@@ -1,41 +1,58 @@
-// Package audit writes append-only activity log entries (FR-A1-07).
+// Package audit menulis activity_logs (skema Laravel).
 package audit
 
 import (
 	"context"
 	"encoding/json"
+	"time"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/jfebiyanto/easyPOS-Go/internal/db"
 )
 
-type Actor struct {
-	ID   string
-	Name string
-}
-
 type Entry struct {
-	CompanyID   string
-	Actor       Actor
+	CompanyID   uuid.UUID // uuid.Nil = tidak diketahui
+	ActorID     uuid.UUID // uuid.Nil = tanpa aktor
+	ActorName   string
 	Action      string
 	SubjectType string
-	SubjectID   string
+	SubjectID   uuid.UUID
 	Description string
 	Properties  map[string]any
+	StoreID     uuid.UUID
 }
 
-// Record must be called with the same transaction as the mutation it describes.
-func Record(ctx context.Context, tx pgx.Tx, e Entry) error {
-	props, err := json.Marshal(e.Properties)
-	if err != nil || e.Properties == nil {
-		props = []byte("{}")
+func nullUUID(u uuid.UUID) uuid.NullUUID { return uuid.NullUUID{UUID: u, Valid: u != uuid.Nil} }
+
+// Log menulis satu baris log. tx boleh pgx.Tx atau pool.
+func Log(ctx context.Context, tx db.DBTX, e Entry) error {
+	var props []byte
+	if e.Properties != nil {
+		var err error
+		if props, err = json.Marshal(e.Properties); err != nil {
+			return err
+		}
 	}
-	var actorID any
-	if e.Actor.ID != "" {
-		actorID = e.Actor.ID
+	id, err := uuid.NewV7()
+	if err != nil {
+		return err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO activity_logs
-		(company_id, actor_id, actor_name, action, subject_type, subject_id, description, properties)
-		VALUES (NULLIF($1,'')::uuid, $2::uuid, $3, $4, $5, $6, $7, $8)`,
-		e.CompanyID, actorID, e.Actor.Name, e.Action, e.SubjectType, e.SubjectID, e.Description, props)
-	return err
+	if e.ActorName == "" {
+		e.ActorName = "-"
+	}
+	return db.New(tx).InsertActivityLog(ctx, db.InsertActivityLogParams{
+		ID:          id,
+		CompanyID:   nullUUID(e.CompanyID),
+		ActorID:     nullUUID(e.ActorID),
+		ActorName:   e.ActorName,
+		Action:      e.Action,
+		SubjectType: pgtype.Text{String: e.SubjectType, Valid: e.SubjectType != ""},
+		SubjectID:   nullUUID(e.SubjectID),
+		Description: e.Description,
+		Properties:  props,
+		CreatedAt:   time.Now().UTC(),
+		StoreID:     nullUUID(e.StoreID),
+	})
 }

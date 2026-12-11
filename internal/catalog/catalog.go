@@ -1,255 +1,312 @@
-// Package catalog manages units, product groups and the global product master (A4-A6).
+// Package catalog: satuan, UoM group, grup produk, merek, produk, dan price list.
 package catalog
 
 import (
-	"context"
-	"errors"
-	"strings"
+	"fmt"
+	"sort"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 
-	"github.com/jfebiyanto/easyPOS-Go/internal/audit"
-	"github.com/jfebiyanto/easyPOS-Go/internal/inventory"
+	"github.com/jfebiyanto/easyPOS-Go/internal/crud"
+	"github.com/jfebiyanto/easyPOS-Go/internal/platform/validate"
+	"github.com/jfebiyanto/easyPOS-Go/internal/sap"
 )
 
-var (
-	ErrInvalid   = errors.New("data tidak valid")
-	ErrDuplicate = errors.New("kode, SKU, atau barcode sudah dipakai")
-	ErrNotFound  = errors.New("data tidak ditemukan")
-)
-
-type Service struct{ pool *pgxpool.Pool }
-
-func NewService(pool *pgxpool.Pool) *Service { return &Service{pool: pool} }
-
-type Ref struct {
-	ID   string `json:"id"`
-	Code string `json:"code"`
-	Name string `json:"name"`
+// pushToSAP mengantrekan baris yang dibuat atau diubah ke SAP bila integrasi aktif.
+func pushToSAP(table string) func(*crud.Ctx, string, crud.Record, crud.Record, map[string]any) error {
+	return func(c *crud.Ctx, id string, m, old crud.Record, _ map[string]any) error {
+		return sap.Mark(c, table, id, m, old)
+	}
 }
 
-type Product struct {
-	ID         string  `json:"id"`
-	SKU        string  `json:"sku"`
-	Barcode    *string `json:"barcode"`
-	Name       string  `json:"name"`
-	GroupID    *string `json:"group_id"`
-	GroupName  string  `json:"group_name"`
-	UnitID     string  `json:"unit_id"`
-	UnitCode   string  `json:"unit_code"`
-	BasePrice  string  `json:"base_price"`
-	TrackStock bool    `json:"track_stock"`
-	IsActive   bool    `json:"is_active"`
-	OnHand     *string `json:"on_hand,omitempty"`
-}
-
-func mapErr(err error) error {
-	var pg *pgconn.PgError
-	if errors.As(err, &pg) {
-		switch pg.Code {
-		case "23505":
-			return ErrDuplicate
-		case "23514", "23502", "22P02", "23503":
-			return ErrInvalid
+// autoCode membuatkan kode bila tidak dikirim: kode grup produk dan merek adalah nomor internal SAP, tidak ditampilkan.
+func autoCode(prefix string) func(*crud.Ctx, crud.Record, crud.Record, map[string]any, validate.Errors) error {
+	return func(_ *crud.Ctx, m, old crud.Record, _ map[string]any, _ validate.Errors) error {
+		if old != nil || m["code"] != nil {
+			return nil
 		}
-	}
-	return err
-}
-
-func (s *Service) listRefs(ctx context.Context, table, companyID string) ([]Ref, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id::text, code, name FROM `+table+` WHERE company_id=$1 ORDER BY code`, companyID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Ref{}
-	for rows.Next() {
-		var r Ref
-		if err := rows.Scan(&r.ID, &r.Code, &r.Name); err != nil {
-			return nil, err
+		id, err := uuid.NewV7()
+		if err != nil {
+			return err
 		}
-		out = append(out, r)
+		m["code"] = prefix + id.String()[24:] // 12 hex terakhir UUID v7 = acak
+		return nil
 	}
-	return out, rows.Err()
 }
 
-func (s *Service) createRef(ctx context.Context, table, entity string, actor audit.Actor, companyID, code, name string) (*Ref, error) {
-	code, name = strings.TrimSpace(code), strings.TrimSpace(name)
-	if code == "" || name == "" {
-		return nil, ErrInvalid
-	}
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback(ctx)
-	r := Ref{Code: code, Name: name}
-	if err := tx.QueryRow(ctx, `INSERT INTO `+table+` (company_id, code, name) VALUES ($1,$2,$3) RETURNING id::text`,
-		companyID, code, name).Scan(&r.ID); err != nil {
-		return nil, mapErr(err)
-	}
-	if err := audit.Record(ctx, tx, audit.Entry{CompanyID: companyID, Actor: actor, Action: entity + ".create",
-		SubjectType: entity, SubjectID: r.ID, Properties: map[string]any{"code": code}}); err != nil {
-		return nil, err
-	}
-	return &r, tx.Commit(ctx)
+var Units = crud.Resource{
+	Path: "units", Table: "units", Entity: "unit", Noun: "Satuan", Key: "admin.units",
+	Search: []string{"code", "name"}, Order: "t.code",
+	Fields: []crud.Field{
+		crud.S("code", "Kode", 20).Req().Uniq().Once(),
+		crud.S("name", "Nama", 100).Req(),
+		crud.B("is_active", "Aktif", true),
+		crud.S("sap_push_status", "Status SAP", 10).RO(),
+		crud.S("sap_push_error", "Pesan SAP", 500).RO(),
+	},
+	AfterSave: pushToSAP("units"),
 }
 
-func (s *Service) Units(ctx context.Context, company string) ([]Ref, error) {
-	return s.listRefs(ctx, "units", company)
-}
-func (s *Service) Groups(ctx context.Context, company string) ([]Ref, error) {
-	return s.listRefs(ctx, "product_groups", company)
-}
-func (s *Service) CreateUnit(ctx context.Context, a audit.Actor, company, code, name string) (*Ref, error) {
-	return s.createRef(ctx, "units", "unit", a, company, code, name)
-}
-func (s *Service) CreateGroup(ctx context.Context, a audit.Actor, company, code, name string) (*Ref, error) {
-	return s.createRef(ctx, "product_groups", "product_group", a, company, code, name)
+var ProductGroups = crud.Resource{
+	Path: "product-groups", Table: "product_groups", Entity: "product_group", Noun: "Grup produk", Key: "admin.groups",
+	Search: []string{"code", "name"}, Order: "t.name",
+	Fields: []crud.Field{
+		crud.S("code", "Kode", 30).Uniq().Once(),
+		crud.S("name", "Nama", 150).Req(),
+		crud.S("description", "Deskripsi", 500),
+		crud.B("is_active", "Aktif", true),
+		crud.S("sap_push_status", "Status SAP", 10).RO(),
+		crud.S("sap_push_error", "Pesan SAP", 500).RO(),
+	},
+	Validate:  autoCode("G-"),
+	AfterSave: pushToSAP("product_groups"),
 }
 
-// List returns products; when storeID is set, on_hand for that store is included.
-func (s *Service) List(ctx context.Context, companyID, q string, activeOnly bool, storeID string) ([]Product, error) {
-	rows, err := s.pool.Query(ctx, `SELECT p.id::text, p.sku, p.barcode, p.name, p.product_group_id::text,
-			COALESCE(g.name,''), p.unit_id::text, u.code, p.base_price::text, p.track_stock, p.is_active,
-			CASE WHEN $4 = '' THEN NULL ELSE COALESCE(ss.on_hand,0)::text END
-		FROM products p
-		JOIN units u ON u.id = p.unit_id
-		LEFT JOIN product_groups g ON g.id = p.product_group_id
-		LEFT JOIN store_stocks ss ON ss.product_id = p.id AND ss.store_id::text = $4
-		WHERE p.company_id=$1 AND (NOT $3 OR p.is_active)
-		  AND ($2 = '' OR p.sku ILIKE '%'||$2||'%' OR p.name ILIKE '%'||$2||'%' OR p.barcode = $2)
-		ORDER BY p.name LIMIT 200`, companyID, q, activeOnly, storeID)
-	if err != nil {
-		return nil, err
+var Brands = crud.Resource{
+	Path: "brands", Table: "brands", Entity: "brand", Noun: "Merek", Key: "admin.brands",
+	Search: []string{"code", "name"}, Order: "t.name",
+	Fields: []crud.Field{
+		crud.S("code", "Kode", 30).Uniq().Once(),
+		crud.S("name", "Nama", 150).Req(),
+		crud.B("is_active", "Aktif", true),
+		crud.S("sap_push_status", "Status SAP", 10).RO(),
+		crud.S("sap_push_error", "Pesan SAP", 500).RO(),
+	},
+	Validate:  autoCode("M-"),
+	AfterSave: pushToSAP("brands"),
+}
+
+// lineIn adalah satu baris `lines` dari request, sudah divalidasi.
+type lineIn struct {
+	unit            string
+	altQty, baseQty decimal.Decimal
+}
+
+var qtyField = crud.D("qty", "Jumlah", 3).Pos()
+
+// parseLines memvalidasi array `lines`. Baris satuan dasar diabaikan (server selalu menjamin 1:1).
+// Mengembalikan (nil, false) bila `lines` tidak dikirim.
+func parseLines(c *crud.Ctx, in map[string]any, base string, errs validate.Errors) ([]lineIn, bool, error) {
+	raw, ok := in["lines"]
+	if !ok {
+		return nil, false, nil
 	}
-	defer rows.Close()
-	out := []Product{}
-	for rows.Next() {
-		var p Product
-		if err := rows.Scan(&p.ID, &p.SKU, &p.Barcode, &p.Name, &p.GroupID, &p.GroupName, &p.UnitID, &p.UnitCode,
-			&p.BasePrice, &p.TrackStock, &p.IsActive, &p.OnHand); err != nil {
-			return nil, err
+	arr, isArr := raw.([]any)
+	if !isArr {
+		errs.Add("lines", "Harus berupa daftar baris.")
+		return nil, true, nil
+	}
+	var out []lineIn
+	seen := map[string]bool{}
+	for i, it := range arr {
+		key := func(f string) string { return fmt.Sprintf("lines.%d.%s", i, f) }
+		row, isMap := it.(map[string]any)
+		if !isMap {
+			errs.Add("lines", "Baris tidak valid.")
+			continue
 		}
-		out = append(out, p)
-	}
-	return out, rows.Err()
-}
-
-type ProductInput struct {
-	SKU        string  `json:"sku"`
-	Barcode    *string `json:"barcode"`
-	Name       string  `json:"name"`
-	GroupID    *string `json:"group_id"`
-	UnitID     string  `json:"unit_id"`
-	BasePrice  string  `json:"base_price"`
-	TrackStock bool    `json:"track_stock"`
-	IsActive   bool    `json:"is_active"`
-}
-
-func (in *ProductInput) normalize() error {
-	in.SKU, in.Name = strings.TrimSpace(in.SKU), strings.TrimSpace(in.Name)
-	if in.Barcode != nil {
-		b := strings.TrimSpace(*in.Barcode)
-		if b == "" {
-			in.Barcode = nil
-		} else {
-			in.Barcode = &b
+		unit, _ := row["unit_id"].(string)
+		if _, err := uuid.Parse(unit); err != nil {
+			errs.Add(key("unit_id"), "Satuan wajib dipilih.")
+			continue
 		}
+		var n int
+		if err := c.Q.QueryRow(c.Ctx, "SELECT count(*) FROM units WHERE company_id=$1 AND id=$2::uuid", c.A.CompanyID, unit).Scan(&n); err != nil {
+			return nil, true, err
+		}
+		if n == 0 {
+			errs.Add(key("unit_id"), "Satuan tidak ditemukan.")
+			continue
+		}
+		if unit == base {
+			continue
+		}
+		if seen[unit] {
+			errs.Add(key("unit_id"), "Satuan dobel dalam group.")
+			continue
+		}
+		seen[unit] = true
+		alt, msg1 := qtyField.Parse(row["alt_qty"])
+		bq, msg2 := qtyField.Parse(row["base_qty"])
+		if alt == nil && msg1 == "" {
+			msg1 = "Wajib diisi."
+		}
+		if bq == nil && msg2 == "" {
+			msg2 = "Wajib diisi."
+		}
+		if msg1 != "" {
+			errs.Add(key("alt_qty"), msg1)
+		}
+		if msg2 != "" {
+			errs.Add(key("base_qty"), msg2)
+		}
+		if msg1 != "" || msg2 != "" {
+			continue
+		}
+		out = append(out, lineIn{unit: unit, altQty: decimal.RequireFromString(alt.(string)), baseQty: decimal.RequireFromString(bq.(string))})
 	}
-	if in.GroupID != nil && *in.GroupID == "" {
-		in.GroupID = nil
-	}
-	price, err := decimal.NewFromString(in.BasePrice)
-	if err != nil || price.IsNegative() || in.Name == "" || in.UnitID == "" {
-		return ErrInvalid
-	}
-	in.BasePrice = price.Round(2).String()
-	return nil
+	return out, true, nil
 }
 
-func (s *Service) Create(ctx context.Context, a audit.Actor, companyID string, in ProductInput) (string, error) {
-	if err := in.normalize(); err != nil || in.SKU == "" {
-		return "", ErrInvalid
-	}
-	tx, err := s.pool.Begin(ctx)
+// removedLineUsage: pesan bila baris yang akan dihapus masih dipakai barcode/price list item/satuan jual produk group ini.
+func removedLineUsage(c *crud.Ctx, group string, keep map[string]bool) (string, error) {
+	rows, err := c.Q.Query(c.Ctx, "SELECT unit_id::text FROM uom_group_lines WHERE uom_group_id=$1::uuid", group)
 	if err != nil {
 		return "", err
 	}
-	defer tx.Rollback(ctx)
-	var id string
-	if err := tx.QueryRow(ctx, `INSERT INTO products (company_id, product_group_id, unit_id, sku, barcode, name, base_price, track_stock, is_active)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id::text`,
-		companyID, in.GroupID, in.UnitID, in.SKU, in.Barcode, in.Name, in.BasePrice, in.TrackStock, in.IsActive).Scan(&id); err != nil {
-		return "", mapErr(err)
-	}
-	if err := audit.Record(ctx, tx, audit.Entry{CompanyID: companyID, Actor: a, Action: "product.create",
-		SubjectType: "product", SubjectID: id, Properties: map[string]any{"sku": in.SKU, "base_price": in.BasePrice}}); err != nil {
-		return "", err
-	}
-	return id, tx.Commit(ctx)
-}
-
-// Update edits everything except the SKU, which is immutable (FR-A6-02/03).
-func (s *Service) Update(ctx context.Context, a audit.Actor, companyID, id string, in ProductInput) error {
-	if err := in.normalize(); err != nil {
-		return ErrInvalid
-	}
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	var oldPrice string
-	if err := tx.QueryRow(ctx, `SELECT base_price::text FROM products WHERE id=$1 AND company_id=$2 FOR UPDATE`, id, companyID).Scan(&oldPrice); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
+	var existing []string
+	for rows.Next() {
+		var u string
+		if err := rows.Scan(&u); err != nil {
+			rows.Close()
+			return "", err
 		}
-		return err
+		existing = append(existing, u)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE products SET product_group_id=$3, unit_id=$4, barcode=$5, name=$6, base_price=$7,
-		track_stock=$8, is_active=$9, updated_at=now() WHERE id=$1 AND company_id=$2`,
-		id, companyID, in.GroupID, in.UnitID, in.Barcode, in.Name, in.BasePrice, in.TrackStock, in.IsActive); err != nil {
-		return mapErr(err)
+	rows.Close()
+	for _, u := range existing {
+		if keep[u] {
+			continue
+		}
+		var bc, pl, su int
+		err := c.Q.QueryRow(c.Ctx, `SELECT
+ (SELECT count(*) FROM product_barcodes b JOIN products p ON p.id=b.product_id WHERE p.uom_group_id=$1::uuid AND b.unit_id=$2::uuid),
+ (SELECT count(*) FROM price_list_items i JOIN products p ON p.id=i.product_id WHERE p.uom_group_id=$1::uuid AND i.unit_id=$2::uuid),
+ (SELECT count(*) FROM products p WHERE p.uom_group_id=$1::uuid AND p.sales_unit_id=$2::uuid)`, group, u).Scan(&bc, &pl, &su)
+		if err != nil {
+			return "", err
+		}
+		if bc+pl+su > 0 {
+			var code string
+			_ = c.Q.QueryRow(c.Ctx, "SELECT code FROM units WHERE id=$1::uuid", u).Scan(&code)
+			return fmt.Sprintf("Satuan %s tidak bisa dihapus dari group: dipakai %d barcode, %d item price list, %d produk (satuan jual).", code, bc, pl, su), nil
+		}
 	}
-	if err := audit.Record(ctx, tx, audit.Entry{CompanyID: companyID, Actor: a, Action: "product.update",
-		SubjectType: "product", SubjectID: id, Properties: map[string]any{"old_price": oldPrice, "new_price": in.BasePrice, "is_active": in.IsActive}}); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+	return "", nil
 }
 
-// Adjust sets the on-hand quantity of a product in a store to qtyAfter via a ledger entry (B3, simplified).
-func (s *Service) Adjust(ctx context.Context, a audit.Actor, companyID, storeID, productID, qtyAfter, reason string) error {
-	after, err := decimal.NewFromString(qtyAfter)
-	if err != nil || after.IsNegative() || strings.TrimSpace(reason) == "" {
-		return ErrInvalid
+var UomGroups = crud.Resource{
+	Path: "uom-groups", Table: "uom_groups", Entity: "uom_group", Noun: "UoM group", Key: "admin.uom-groups", Show: true,
+	Search: []string{"code", "name"}, Order: "t.code",
+	Fields: []crud.Field{
+		crud.S("code", "Kode", 20).Req().Uniq(),
+		crud.S("name", "Nama", 100).Req(),
+		crud.U("base_unit_id", "Satuan dasar", "units").Req(),
+		crud.B("is_active", "Aktif", true),
+	},
+	Expand: []crud.Expand{{Field: "base_unit_id", As: "base_unit", Table: "units"}},
+	Validate: func(c *crud.Ctx, m, old crud.Record, in map[string]any, errs validate.Errors) error {
+		base := m["base_unit_id"].(string)
+		lines, provided, err := parseLines(c, in, base, errs)
+		if err != nil || errs.Any() {
+			return err
+		}
+		if old == nil {
+			return nil
+		}
+		id := old["id"].(string)
+		if old["base_unit_id"] != base {
+			var n int
+			if err := c.Q.QueryRow(c.Ctx, "SELECT count(*) FROM products WHERE uom_group_id=$1::uuid", id).Scan(&n); err != nil {
+				return err
+			}
+			if n > 0 {
+				return crud.Conflict(fmt.Sprintf("Satuan dasar tidak bisa diganti: group dipakai %d produk.", n))
+			}
+			if !provided {
+				errs.Add("lines", "Kirim ulang daftar baris saat satuan dasar diganti.")
+				return nil
+			}
+		}
+		if provided {
+			keep := map[string]bool{}
+			for _, l := range lines {
+				keep[l.unit] = true
+			}
+			if msg, err := removedLineUsage(c, id, keep); err != nil {
+				return err
+			} else if msg != "" {
+				return crud.Conflict(msg)
+			}
+		}
+		return nil
+	},
+	AfterSave: func(c *crud.Ctx, id string, m, old crud.Record, in map[string]any) error {
+		base := m["base_unit_id"].(string)
+		lines, provided, err := parseLines(c, in, base, validate.Errors{})
+		if err != nil {
+			return err
+		}
+		if provided || old == nil {
+			if _, err := c.Q.Exec(c.Ctx, "DELETE FROM uom_group_lines WHERE uom_group_id=$1::uuid", id); err != nil {
+				return err
+			}
+			all := append([]lineIn{{unit: base, altQty: decimal.NewFromInt(1), baseQty: decimal.NewFromInt(1)}}, lines...)
+			for _, l := range all {
+				lid, _ := uuid.NewV7()
+				if _, err := c.Q.Exec(c.Ctx, `INSERT INTO uom_group_lines (id, uom_group_id, unit_id, alt_qty, base_qty, created_at, updated_at)
+VALUES ($1,$2::uuid,$3::uuid,$4::numeric,$5::numeric,now() at time zone 'utc',now() at time zone 'utc')`, lid, id, l.unit, l.altQty.String(), l.baseQty.String()); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	},
+	Decorate: func(c *crud.Ctx, recs []crud.Record, _ bool) error {
+		ids := make([]string, 0, len(recs))
+		by := map[string]crud.Record{}
+		for _, r := range recs {
+			id := r["id"].(string)
+			ids = append(ids, id)
+			by[id] = r
+			r["lines"] = []map[string]any{}
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		rows, err := c.Q.Query(c.Ctx, `SELECT l.uom_group_id::text, l.id::text, l.unit_id::text, u.code, u.name, l.alt_qty, l.base_qty
+FROM uom_group_lines l JOIN units u ON u.id=l.unit_id WHERE l.uom_group_id = ANY($1::uuid[])`, ids)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var gid, lid, uid, code, name string
+			var alt, bq decimal.Decimal
+			if err := rows.Scan(&gid, &lid, &uid, &code, &name, &alt, &bq); err != nil {
+				return err
+			}
+			r := by[gid]
+			factor := bq.Div(alt)
+			r["lines"] = append(r["lines"].([]map[string]any), map[string]any{
+				"id": lid, "unit_id": uid, "unit": map[string]string{"id": uid, "code": code, "name": name},
+				"alt_qty": alt.StringFixed(3), "base_qty": bq.StringFixed(3), "factor": factor.StringFixed(3),
+				"is_base": uid == r["base_unit_id"],
+			})
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, r := range recs { // satuan dasar dulu, lalu menurut kode
+			ls := r["lines"].([]map[string]any)
+			sort.SliceStable(ls, func(i, j int) bool {
+				if ls[i]["is_base"] != ls[j]["is_base"] {
+					return ls[i]["is_base"].(bool)
+				}
+				return ls[i]["unit"].(map[string]string)["code"] < ls[j]["unit"].(map[string]string)["code"]
+			})
+		}
+		return nil
+	},
+}
+
+// Mount mendaftarkan rute katalog dasar.
+func Mount(b *crud.Binder, r chi.Router, storageDir string) {
+	MountProducts(b, r, storageDir)
+	MountPriceLists(b, r)
+	for _, res := range []*crud.Resource{&Units, &UomGroups, &ProductGroups, &Brands} {
+		b.Mount(r, res)
 	}
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	var ok bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM products p, stores st WHERE p.id=$1 AND p.company_id=$3 AND st.id=$2 AND st.company_id=$3)`,
-		productID, storeID, companyID).Scan(&ok); err != nil || !ok {
-		return ErrNotFound
-	}
-	bal, err := inventory.LockBalances(ctx, tx, storeID, []string{productID})
-	if err != nil {
-		return err
-	}
-	delta := after.Sub(bal[productID])
-	typ := "adjustment"
-	if err := inventory.Record(ctx, tx, storeID, productID, typ, delta, "adjustment", "", reason, a.ID); err != nil {
-		return err
-	}
-	if err := audit.Record(ctx, tx, audit.Entry{CompanyID: companyID, Actor: a, Action: "stock.adjust", SubjectType: "product",
-		SubjectID: productID, Description: reason, Properties: map[string]any{"store_id": storeID, "before": bal[productID].String(), "after": after.String()}}); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
 }

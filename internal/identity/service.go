@@ -1,190 +1,319 @@
-// Package identity implements authentication, roles and the anti-lockout rule (A1).
+// Package identity: login, token (kompatibel Sanctum), sesi, dan gerai aktif.
 package identity
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"math/big"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/jfebiyanto/easyPOS-Go/internal/audit"
-)
-
-const (
-	RoleOwner        = "owner"
-	RoleStoreManager = "store_manager"
-	RoleCashier      = "cashier"
+	"github.com/jfebiyanto/easyPOS-Go/internal/db"
+	"github.com/jfebiyanto/easyPOS-Go/internal/settings"
 )
 
 var (
-	ErrInvalidCredentials = errors.New("username atau password salah")
-	ErrLastOwner          = errors.New("minimal harus ada satu Owner aktif")
-	ErrStoreRequired      = errors.New("kasir dan store manager wajib ditugaskan ke satu gerai")
-	ErrNotFound           = errors.New("user tidak ditemukan")
+	ErrInvalidCredentials = errors.New("Username atau password salah, atau akun nonaktif.")
+	ErrForbidden          = errors.New("akses ditolak")
+	ErrUnauthenticated    = errors.New("tidak terautentikasi")
 )
 
-type User struct {
-	ID        string
-	CompanyID string
-	StoreID   *string
-	Name      string
-	Username  string
-	Role      string
-	IsActive  bool
+// ClientKinds yang valid saat login.
+var ClientKinds = map[string]bool{"backoffice": true, "pos": true, "api": true}
+
+type Service struct {
+	Pool *pgxpool.Pool
+	Now  func() time.Time // UTC
 }
 
-type Service struct{ pool *pgxpool.Pool }
-
-func NewService(pool *pgxpool.Pool) *Service { return &Service{pool: pool} }
-
-func HashPassword(p string) (string, error) {
-	b, err := bcrypt.GenerateFromPassword([]byte(p), bcrypt.DefaultCost)
-	return string(b), err
+func New(pool *pgxpool.Pool) *Service {
+	return &Service{Pool: pool, Now: func() time.Time { return time.Now().UTC() }}
 }
 
-// dummyHash keeps login timing similar whether or not the username exists.
-var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("x"), bcrypt.DefaultCost)
-
-// Login verifies credentials. Inactive accounts are rejected (FR-A1-05).
-func (s *Service) Login(ctx context.Context, username, password string) (*User, error) {
-	var u User
-	var hash string
-	err := s.pool.QueryRow(ctx, `SELECT id, company_id, store_id, name, username, role, is_active, password_hash
-		FROM users WHERE username = $1`, username).
-		Scan(&u.ID, &u.CompanyID, &u.StoreID, &u.Name, &u.Username, &u.Role, &u.IsActive, &hash)
-	if errors.Is(err, pgx.ErrNoRows) {
-		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(password))
-		return nil, ErrInvalidCredentials
-	}
-	if err != nil {
-		return nil, err
-	}
-	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil || !u.IsActive {
-		return nil, ErrInvalidCredentials
-	}
-	return &u, nil
+type StoreRef struct {
+	ID   uuid.UUID `json:"id"`
+	Code string    `json:"code"`
+	Name string    `json:"name"`
 }
 
-func (s *Service) Get(ctx context.Context, id string) (*User, error) {
-	var u User
-	err := s.pool.QueryRow(ctx, `SELECT id, company_id, store_id, name, username, role, is_active
-		FROM users WHERE id = $1`, id).
-		Scan(&u.ID, &u.CompanyID, &u.StoreID, &u.Name, &u.Username, &u.Role, &u.IsActive)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	return &u, err
+type Session struct {
+	User        db.User
+	TokenID     int64
+	ClientKind  string
+	ActiveStore *StoreRef
+	Locked      bool // idle melewati batas: hanya me/unlock/logout yang boleh
 }
 
-type CreateParams struct {
-	CompanyID, Name, Username, Password, Role string
-	StoreID                                   *string
+type LoginInput struct {
+	Username, Password, DeviceName, Client string
 }
 
-func (s *Service) Create(ctx context.Context, actor audit.Actor, p CreateParams) (*User, error) {
-	if p.Role != RoleOwner && p.StoreID == nil {
-		return nil, ErrStoreRequired
-	}
-	hash, err := HashPassword(p.Password)
-	if err != nil {
-		return nil, err
-	}
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback(ctx)
-	u := User{CompanyID: p.CompanyID, StoreID: p.StoreID, Name: p.Name, Username: p.Username, Role: p.Role, IsActive: true}
-	if err := tx.QueryRow(ctx, `INSERT INTO users (company_id, store_id, name, username, role, password_hash)
-		VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`, p.CompanyID, p.StoreID, p.Name, p.Username, p.Role, hash).Scan(&u.ID); err != nil {
-		return nil, fmt.Errorf("create user: %w", err)
-	}
-	if err := audit.Record(ctx, tx, audit.Entry{CompanyID: p.CompanyID, Actor: actor, Action: "user.create",
-		SubjectType: "user", SubjectID: u.ID, Properties: map[string]any{"role": p.Role, "username": p.Username}}); err != nil {
-		return nil, err
-	}
-	return &u, tx.Commit(ctx)
+type LoginResult struct {
+	Token   string // "{id}|{plain}"
+	Session Session
 }
 
-// Update changes role/active state. Any change that would leave zero active
-// Owners is rejected (FR-A1-06). Active owner rows are locked in id order first,
-// so concurrent demotions serialize without deadlocking.
-func (s *Service) Update(ctx context.Context, actor audit.Actor, id, role string, active bool) error {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
+var (
+	dummyOnce sync.Once
+	dummyHash []byte
+)
 
-	var companyID, curRole string
-	var storeID *string
-	err = tx.QueryRow(ctx, `SELECT company_id, role, store_id FROM users WHERE id = $1`, id).
-		Scan(&companyID, &curRole, &storeID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return err
-	}
-	if role != RoleOwner && storeID == nil {
-		return ErrStoreRequired
-	}
+func hashToken(plain string) string {
+	h := sha256.Sum256([]byte(plain))
+	return hex.EncodeToString(h[:])
+}
 
-	// Lock every active owner of the company in a stable order.
-	rows, err := tx.Query(ctx, `SELECT id FROM users WHERE company_id=$1 AND role='owner' AND is_active ORDER BY id FOR UPDATE`, companyID)
-	if err != nil {
-		return err
-	}
-	owners := map[string]bool{}
-	for rows.Next() {
-		var oid string
-		if err := rows.Scan(&oid); err != nil {
-			rows.Close()
-			return err
+func newPlainToken() (string, error) {
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+	b := make([]byte, 40)
+	limit := big.NewInt(int64(len(alphabet)))
+	for i := range b {
+		n, err := rand.Int(rand.Reader, limit)
+		if err != nil {
+			return "", err
 		}
-		owners[oid] = true
+		b[i] = alphabet[n.Int64()]
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-
-	// Re-read under lock: another transaction may have changed this user meanwhile.
-	var curActive bool
-	if err := tx.QueryRow(ctx, `SELECT role, is_active FROM users WHERE id=$1 FOR UPDATE`, id).Scan(&curRole, &curActive); err != nil {
-		return err
-	}
-	if curRole == RoleOwner && curActive && (role != RoleOwner || !active) && len(owners) <= 1 {
-		return ErrLastOwner
-	}
-	return s.apply(ctx, tx, actor, companyID, id, role, active)
+	return string(b), nil
 }
 
-func (s *Service) apply(ctx context.Context, tx pgx.Tx, actor audit.Actor, companyID, id, role string, active bool) error {
-	if _, err := tx.Exec(ctx, `UPDATE users SET role=$2, is_active=$3, updated_at=now() WHERE id=$1`, id, role, active); err != nil {
-		return err
+func ts(t time.Time) sql.NullTime { return sql.NullTime{Time: t.UTC(), Valid: true} }
+
+func (s *Service) logFailed(ctx context.Context, in LoginInput, u *db.User) {
+	e := audit.Entry{Action: "auth.login_failed", ActorName: in.Username, Description: "Login gagal untuk " + in.Username,
+		Properties: map[string]any{"client": in.Client}}
+	if u != nil {
+		e.CompanyID, e.ActorID = u.CompanyID, u.ID
 	}
-	if err := audit.Record(ctx, tx, audit.Entry{CompanyID: companyID, Actor: actor, Action: "user.update",
-		SubjectType: "user", SubjectID: id, Properties: map[string]any{"role": role, "is_active": active}}); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+	_ = audit.Log(ctx, s.Pool, e)
 }
 
-// Bootstrap creates the first company and Owner when the users table is empty.
-func (s *Service) Bootstrap(ctx context.Context, company, name, username, password string) (bool, error) {
-	var n int
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&n); err != nil || n > 0 {
-		return false, err
+func (s *Service) Login(ctx context.Context, in LoginInput) (*LoginResult, error) {
+	if !ClientKinds[in.Client] {
+		return nil, ErrInvalidCredentials
 	}
-	var companyID string
-	if err := s.pool.QueryRow(ctx, `INSERT INTO companies (name) VALUES ($1) RETURNING id`, company).Scan(&companyID); err != nil {
-		return false, err
+	q := db.New(s.Pool)
+	u, err := q.GetUserByUsername(ctx, in.Username)
+	found := err == nil
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
 	}
-	_, err := s.Create(ctx, audit.Actor{Name: "bootstrap"}, CreateParams{
-		CompanyID: companyID, Name: name, Username: username, Password: password, Role: RoleOwner})
-	return err == nil, err
+	hash := []byte(u.Password)
+	if !found {
+		// Tetap jalankan bcrypt agar waktu respons tidak membocorkan keberadaan user.
+		dummyOnce.Do(func() { dummyHash, _ = bcrypt.GenerateFromPassword([]byte("dummy"), 12) })
+		hash = dummyHash
+	}
+	pwOK := bcrypt.CompareHashAndPassword(hash, []byte(in.Password)) == nil
+	if !found || !pwOK || !u.IsActive {
+		if found {
+			s.logFailed(ctx, in, &u)
+		} else {
+			s.logFailed(ctx, in, nil)
+		}
+		return nil, ErrInvalidCredentials
+	}
+	if in.Client == "backoffice" && u.Role == RoleCashier {
+		return nil, fmt.Errorf("%w: peran ini tidak punya akses backoffice", ErrForbidden)
+	}
+
+	storeID := u.StoreID
+	if !storeID.Valid {
+		if u.Role != RoleOwner {
+			return nil, fmt.Errorf("%w: akun belum terhubung ke gerai", ErrForbidden)
+		}
+		if id, err := q.FirstStoreByCompany(ctx, u.CompanyID); err == nil {
+			storeID = uuid.NullUUID{UUID: id, Valid: true}
+		}
+	}
+	plain, err := newPlainToken()
+	if err != nil {
+		return nil, err
+	}
+	name := in.DeviceName
+	if name == "" {
+		name = in.Client
+	}
+	id, err := q.InsertToken(ctx, db.InsertTokenParams{
+		TokenableID: u.ID, Name: name, Token: hashToken(plain), ClientKind: in.Client,
+		ActiveStoreID: storeID, CreatedAt: ts(s.Now()),
+	})
+	if err != nil {
+		return nil, err
+	}
+	_ = audit.Log(ctx, s.Pool, audit.Entry{CompanyID: u.CompanyID, ActorID: u.ID, ActorName: u.Name, Action: "auth.login",
+		SubjectType: "user", SubjectID: u.ID, Description: u.Username + " login", Properties: map[string]any{"client": in.Client}, StoreID: storeID.UUID})
+	sess := Session{User: u, TokenID: id, ClientKind: in.Client}
+	sess.ActiveStore = s.store(ctx, storeID, u.CompanyID)
+	return &LoginResult{Token: strconv.FormatInt(id, 10) + "|" + plain, Session: sess}, nil
+}
+
+func (s *Service) store(ctx context.Context, id uuid.NullUUID, company uuid.UUID) *StoreRef {
+	if !id.Valid {
+		return nil
+	}
+	st, err := db.New(s.Pool).GetStore(ctx, id.UUID)
+	if err != nil || st.CompanyID != company || !st.IsActive {
+		return nil
+	}
+	return &StoreRef{ID: st.ID, Code: st.Code, Name: st.Name}
+}
+
+// Authenticate memvalidasi token "{id}|{plain}" dan memuat sesi.
+func (s *Service) Authenticate(ctx context.Context, raw string) (*Session, error) {
+	idStr, plain, ok := strings.Cut(raw, "|")
+	if !ok || plain == "" {
+		return nil, ErrUnauthenticated
+	}
+	id, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil {
+		return nil, ErrUnauthenticated
+	}
+	q := db.New(s.Pool)
+	t, err := q.GetToken(ctx, id)
+	if err != nil {
+		return nil, ErrUnauthenticated
+	}
+	if subtle.ConstantTimeCompare([]byte(hashToken(plain)), []byte(t.Token)) != 1 {
+		return nil, ErrUnauthenticated
+	}
+	now := s.Now()
+	if t.ExpiresAt.Valid && !t.ExpiresAt.Time.After(now) {
+		return nil, ErrUnauthenticated
+	}
+	u, err := q.GetUserByID(ctx, t.TokenableID)
+	if err != nil || !u.IsActive {
+		return nil, ErrUnauthenticated
+	}
+	// Kunci idle: batas per company (berlaku semua gerai). Sesi terkunci tidak di-touch.
+	last := t.CreatedAt.Time
+	if t.LastUsedAt.Valid {
+		last = t.LastUsedAt.Time
+	}
+	if t.LockedAt.Valid || now.Sub(last) > settings.IdleLock(ctx, s.Pool, u.CompanyID) {
+		if !t.LockedAt.Valid {
+			if err := q.LockToken(ctx, db.LockTokenParams{ID: id, LockedAt: ts(now)}); err != nil {
+				return nil, err
+			}
+			_ = audit.Log(ctx, s.Pool, audit.Entry{CompanyID: u.CompanyID, ActorID: u.ID, ActorName: u.Name, Action: "auth.locked",
+				SubjectType: "user", SubjectID: u.ID, Description: u.Username + " terkunci (idle)", StoreID: t.ActiveStoreID.UUID})
+		}
+		return &Session{User: u, TokenID: id, ClientKind: t.ClientKind, ActiveStore: s.store(ctx, t.ActiveStoreID, u.CompanyID), Locked: true}, nil
+	}
+	_ = q.TouchToken(ctx, db.TouchTokenParams{ID: id, LastUsedAt: ts(now)})
+	active := t.ActiveStoreID
+	if u.Role != RoleOwner {
+		// Non-owner selalu terikat ke gerai users.store_id saat ini (bisa berubah setelah login).
+		if active != u.StoreID {
+			active = u.StoreID
+			if err := q.SetTokenStore(ctx, db.SetTokenStoreParams{ID: id, ActiveStoreID: active, UpdatedAt: ts(now)}); err != nil {
+				return nil, err
+			}
+		}
+	}
+	st := s.store(ctx, active, u.CompanyID)
+	if st == nil && active.Valid {
+		// Gerai aktif sudah dihapus/nonaktif: kosongkan.
+		if err := q.SetTokenStore(ctx, db.SetTokenStoreParams{ID: id, UpdatedAt: ts(now)}); err != nil {
+			return nil, err
+		}
+	}
+	return &Session{User: u, TokenID: id, ClientKind: t.ClientKind, ActiveStore: st}, nil
+}
+
+// Unlock membuka sesi terkunci bila password user benar.
+func (s *Service) Unlock(ctx context.Context, sess *Session, password string) error {
+	u := sess.User
+	if bcrypt.CompareHashAndPassword([]byte(u.Password), []byte(password)) != nil {
+		_ = audit.Log(ctx, s.Pool, audit.Entry{CompanyID: u.CompanyID, ActorID: u.ID, ActorName: u.Name, Action: "auth.unlock_failed",
+			SubjectType: "user", SubjectID: u.ID, Description: "Buka kunci gagal untuk " + u.Username, StoreID: StoreID(sess)})
+		return ErrInvalidCredentials
+	}
+	if err := db.New(s.Pool).UnlockToken(ctx, db.UnlockTokenParams{ID: sess.TokenID, LastUsedAt: ts(s.Now())}); err != nil {
+		return err
+	}
+	sess.Locked = false
+	return audit.Log(ctx, s.Pool, audit.Entry{CompanyID: u.CompanyID, ActorID: u.ID, ActorName: u.Name, Action: "auth.unlocked",
+		SubjectType: "user", SubjectID: u.ID, Description: u.Username + " membuka kunci", StoreID: StoreID(sess)})
+}
+
+func (s *Service) Logout(ctx context.Context, sess *Session) error {
+	if err := db.New(s.Pool).DeleteToken(ctx, sess.TokenID); err != nil {
+		return err
+	}
+	return audit.Log(ctx, s.Pool, audit.Entry{CompanyID: sess.User.CompanyID, ActorID: sess.User.ID, ActorName: sess.User.Name,
+		Action: "auth.logout", SubjectType: "user", SubjectID: sess.User.ID, Description: sess.User.Username + " logout", StoreID: StoreID(sess)})
+}
+
+// StoreID mengembalikan id gerai aktif, atau uuid.Nil.
+func StoreID(sess *Session) uuid.UUID {
+	if sess.ActiveStore == nil {
+		return uuid.Nil
+	}
+	return sess.ActiveStore.ID
+}
+
+// Accessible: owner = semua gerai aktif perusahaan; lainnya hanya gerainya sendiri.
+func (s *Service) Accessible(ctx context.Context, u db.User) ([]StoreRef, error) {
+	if u.Role == RoleOwner {
+		rows, err := db.New(s.Pool).ListStoresByCompany(ctx, u.CompanyID)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]StoreRef, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, StoreRef{ID: r.ID, Code: r.Code, Name: r.Name})
+		}
+		return out, nil
+	}
+	out := []StoreRef{}
+	if st := s.store(ctx, u.StoreID, u.CompanyID); st != nil {
+		out = append(out, *st)
+	}
+	return out, nil
+}
+
+func (s *Service) SwitchStore(ctx context.Context, sess *Session, storeID uuid.UUID) (*StoreRef, error) {
+	u := sess.User
+	if u.Role != RoleOwner && (!u.StoreID.Valid || u.StoreID.UUID != storeID) {
+		return nil, ErrForbidden
+	}
+	st := s.store(ctx, uuid.NullUUID{UUID: storeID, Valid: true}, u.CompanyID)
+	if st == nil {
+		return nil, ErrForbidden
+	}
+	err := db.New(s.Pool).SetTokenStore(ctx, db.SetTokenStoreParams{ID: sess.TokenID, ActiveStoreID: uuid.NullUUID{UUID: storeID, Valid: true}, UpdatedAt: ts(s.Now())})
+	if err != nil {
+		return nil, err
+	}
+	return st, nil
+}
+
+type Company struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+}
+
+func (s *Service) Company(ctx context.Context, id uuid.UUID) (Company, error) {
+	c, err := db.New(s.Pool).GetCompany(ctx, id)
+	return Company{ID: c.ID, Name: c.Name}, err
+}
+
+// RevokeAll menghapus semua token milik user (dipakai saat nonaktif / reset password).
+func RevokeAll(ctx context.Context, q db.DBTX, userID uuid.UUID) error {
+	return db.New(q).DeleteUserTokens(ctx, userID)
 }

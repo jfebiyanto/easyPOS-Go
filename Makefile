@@ -1,8 +1,11 @@
-TESTDB ?= postgres://easypos:easypos@localhost:5432/easypos_test?sslmode=disable
-.PHONY: run test build
-run:
-	go run ./cmd/easypos serve
-build:
-	go build -o bin/easypos ./cmd/easypos
+.PHONY: sqlc test vet build web
+sqlc:
+	sqlc generate
+vet:
+	go vet ./...
 test:
-	EASYPOS_TEST_DATABASE_URL='$(TESTDB)' go test -p 1 ./...
+	go test ./...
+web:
+	npm --prefix web run build
+build: web
+	go build -o bin/easypos ./cmd/easypos

@@ -1,47 +1,146 @@
-// Package numbering issues document numbers safely under concurrency (A10).
+// Package numbering: penomoran transaksi (port NumberingConfig.php Laravel).
 package numbering
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/jfebiyanto/easyPOS-Go/internal/db"
 )
 
-var jakarta = func() *time.Location {
-	l, err := time.LoadLocation("Asia/Jakarta")
-	if err != nil {
-		return time.FixedZone("WIB", 7*3600)
-	}
-	return l
-}()
+// Type memuat urutan dan label tipe transaksi.
+type Type struct{ Key, Label string }
 
-// Next returns e.g. INV-202611-000042. The counter row is locked FOR UPDATE and
-// resets each calendar month in Asia/Jakarta (FR-A10-02, FR-A10-03).
-func Next(ctx context.Context, tx pgx.Tx, companyID, docType, prefix string, now time.Time) (string, error) {
-	if _, err := tx.Exec(ctx, `INSERT INTO numbering_configs (company_id, doc_type, prefix)
-		VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, companyID, docType, prefix); err != nil {
-		return "", err
-	}
-	var pfx, last string
-	var pad int
-	var n int64
-	if err := tx.QueryRow(ctx, `SELECT prefix, padding, last_period, last_number FROM numbering_configs
-		WHERE company_id=$1 AND doc_type=$2 FOR UPDATE`, companyID, docType).Scan(&pfx, &pad, &last, &n); err != nil {
-		return "", err
-	}
-	period := now.In(jakarta).Format("200601")
-	if period != last {
-		n = 0
-	}
-	n++
-	if _, err := tx.Exec(ctx, `UPDATE numbering_configs SET last_period=$3, last_number=$4
-		WHERE company_id=$1 AND doc_type=$2`, companyID, docType, period, n); err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("%s-%s-%0*d", pfx, period, pad, n), nil
+var Types = []Type{
+	{"sales", "Sales"},
+	{"sales_return", "Return"},
+	{"stock_adjustment", "Stock Counting"},
+	{"stock_request", "Stock Request"},
+	{"stock_transfer_shipment", "Stock Transfer Shipment"},
+	{"stock_transfer_receipt", "Stock Transfer Receipt"},
+	{"stock_transfer_return", "Stock Transfer Return"},
+	{"goods_receipt", "Goods Receipt"},
+	{"goods_issue", "Goods Issue"},
+	{"purchase_order", "Purchase Order"},
+	{"purchase_receipt", "Purchase Receipt"},
+	{"purchase_return", "Purchase Return"},
 }
 
-// BusinessDate is the Jakarta calendar date (end-of-day posting dates come in a later phase).
-func BusinessDate(now time.Time) string { return now.In(jakarta).Format("2006-01-02") }
+var ResetPeriods = map[string]bool{"daily": true, "monthly": true, "yearly": true, "never": true}
+
+var ErrUnknownType = errors.New("tipe transaksi tidak dikenal")
+
+func Known(t string) bool {
+	for _, x := range Types {
+		if x.Key == t {
+			return true
+		}
+	}
+	return false
+}
+
+func defaultPrefix(t string) string {
+	if t == "stock_adjustment" {
+		return "CNT" // keputusan Januar 25 Nov 2026
+	}
+	if len(t) > 3 {
+		t = t[:3]
+	}
+	return strings.ToUpper(t)
+}
+
+func ts(t time.Time) sql.NullTime { return sql.NullTime{Time: t.UTC(), Valid: true} }
+
+// EnsureAll membuat konfigurasi default untuk semua tipe yang belum ada.
+func EnsureAll(ctx context.Context, tx db.DBTX, companyID uuid.UUID, now time.Time) error {
+	q := db.New(tx)
+	for _, t := range Types {
+		id, err := uuid.NewV7()
+		if err != nil {
+			return err
+		}
+		if err := q.InsertNumberingIfMissing(ctx, db.InsertNumberingIfMissingParams{
+			ID: id, CompanyID: companyID, TransactionType: t.Key, Prefix: defaultPrefix(t.Key), CreatedAt: ts(now)}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// PeriodPart: bagian periode pada nomor (kosong bila reset 'never').
+func PeriodPart(resetPeriod string, now time.Time) string {
+	switch resetPeriod {
+	case "daily":
+		return now.Format("20060102")
+	case "monthly":
+		return now.Format("200601")
+	case "yearly":
+		return now.Format("2006")
+	}
+	return ""
+}
+
+// Format menyusun nomor: prefix{sep}period{sep}padded.
+func Format(c db.NumberingConfig, number int64, now time.Time) string {
+	if number < 1 {
+		number = 1
+	}
+	prefix := c.Prefix
+	if prefix == "" {
+		prefix = defaultPrefix(c.TransactionType)
+	}
+	parts := []string{prefix}
+	if p := PeriodPart(c.ResetPeriod, now); p != "" {
+		parts = append(parts, p)
+	}
+	pad := int(c.Padding)
+	if pad < 1 {
+		pad = 1
+	}
+	parts = append(parts, fmt.Sprintf("%0*d", pad, number))
+	sep := c.Separator
+	if sep == "" {
+		sep = "/"
+	}
+	return strings.Join(parts, sep)
+}
+
+// Next mengambil nomor berikutnya secara atomik (SELECT ... FOR UPDATE).
+// now harus sudah dalam zona waktu aplikasi; commit tx oleh pemanggil.
+func Next(ctx context.Context, tx pgx.Tx, companyID uuid.UUID, typ string, now time.Time) (string, error) {
+	if !Known(typ) {
+		return "", ErrUnknownType
+	}
+	q := db.New(tx)
+	id, err := uuid.NewV7()
+	if err != nil {
+		return "", err
+	}
+	if err := q.InsertNumberingIfMissing(ctx, db.InsertNumberingIfMissingParams{
+		ID: id, CompanyID: companyID, TransactionType: typ, Prefix: defaultPrefix(typ), CreatedAt: ts(now)}); err != nil {
+		return "", err
+	}
+	c, err := q.GetNumberingForUpdate(ctx, db.GetNumberingForUpdateParams{CompanyID: companyID, TransactionType: typ})
+	if err != nil {
+		return "", err
+	}
+	period := PeriodPart(c.ResetPeriod, now)
+	// Reset hanya saat periode berganti (last_period sudah pernah terisi).
+	isNew := c.ResetPeriod != "never" && c.LastPeriod.Valid && c.LastPeriod.String != period
+	next := c.LastNumber + 1
+	if isNew {
+		next = 1
+	}
+	if err := q.UpdateNumberingCounter(ctx, db.UpdateNumberingCounterParams{
+		ID: c.ID, LastNumber: next, LastPeriod: pgText(period), UpdatedAt: ts(now)}); err != nil {
+		return "", err
+	}
+	return Format(c, next, now), nil
+}
