@@ -26,6 +26,7 @@ import (
 	"github.com/jfebiyanto/easyPOS-Go/internal/platform/storage"
 	"github.com/jfebiyanto/easyPOS-Go/internal/promotion"
 	"github.com/jfebiyanto/easyPOS-Go/internal/sap"
+	"github.com/jfebiyanto/easyPOS-Go/internal/stock"
 )
 
 const (
@@ -110,6 +111,7 @@ func New(d Deps) http.Handler {
 			partner.Mount(binder, r)
 			payment.Mount(binder, r, d.StorageDir)
 			sap.Mount(binder, r, d.SecretKey, d.SapWake)
+			stock.Mount(binder, r)
 			r.With(s.route("admin.numberings.index")).Get("/numberings", s.getNumberings)
 			r.With(s.route("admin.numberings.update")).Put("/numberings", s.putNumberings)
 			r.With(s.route("admin.numberings.next")).Post("/numberings/{type}/next", s.nextNumber)

@@ -41,6 +41,7 @@ export const menu: MenuGroup[] = [
   {
     label: 'Stok',
     items: [
+      { key: 'admin.stock.index', label: 'Saldo Stok', path: '/stock', icon: Warehouse },
       { key: 'admin.stock-review.index', label: 'Review Stok', path: '/stock-review', icon: Boxes },
       { key: 'admin.stock-adjustments.index', label: 'Penyesuaian Stok', path: '/stock-adjustments', icon: FileText },
       { key: 'admin.stock-transfer-shipments.index', label: 'Transfer Stok', path: '/stock-transfers', icon: Truck },

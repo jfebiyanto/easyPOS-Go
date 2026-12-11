@@ -18,6 +18,7 @@ import { PromotionHierarchyPage, PromotionsPage } from './pages/promotions'
 import { SapConfigPage } from './pages/sap'
 import { SapImportPage } from './pages/sapImport'
 import { SettingsPage } from './pages/Settings'
+import { StockMutationsPage, StockPage } from './pages/stock'
 
 export function App() {
   const qc = useQueryClient()
@@ -59,6 +60,8 @@ export function App() {
         <Route path="/credit-cards" element={<CreditCardsPage me={me} />} />
         <Route path="/payment-types" element={<PaymentTypesPage me={me} />} />
         <Route path="/brands" element={<BrandsPage me={me} />} />
+        <Route path="/stock" element={<StockPage />} />
+        <Route path="/stock/:product" element={<StockMutationsPage />} />
         {allItems.map((i) => (
           <Route key={i.path} path={i.path} element={<ComingSoon title={i.label} />} />
         ))}
