@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -222,4 +224,173 @@ sap_trans_seq, sap_trans_type, sap_doc_entry, sap_doc_num, sap_doc_line, doc_dat
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// storeBalances menyimpan saldo OITW satu item untuk rekonsiliasi; on_hand tidak disentuh.
+func (im Importer) storeBalances(ctx context.Context, company, productID uuid.UUID, warehouses map[string]uuid.UUID, infos []map[string]any, checkedAt time.Time) (outcome string, err error) {
+	outcome = skipped
+	for _, info := range infos {
+		warehouse, ok := warehouses[str(info["WarehouseCode"])]
+		if !ok {
+			continue
+		}
+		id, err := uuid.NewV7()
+		if err != nil {
+			return "", err
+		}
+		var got string
+		// CTE old membaca nilai sebelum upsert
+		if err := im.Pool.QueryRow(ctx, `WITH old AS (SELECT committed, on_order, sap_on_hand FROM warehouse_stocks WHERE warehouse_id=$3 AND product_id=$4)
+INSERT INTO warehouse_stocks (id, company_id, warehouse_id, product_id, on_hand, committed, on_order, sap_on_hand, sap_checked_at, created_at, updated_at)
+VALUES ($1,$2,$3,$4,0,$5,$6,$7,$8,$8,$8) ON CONFLICT (warehouse_id, product_id)
+DO UPDATE SET committed=EXCLUDED.committed, on_order=EXCLUDED.on_order, sap_on_hand=EXCLUDED.sap_on_hand, sap_checked_at=EXCLUDED.sap_checked_at, updated_at=EXCLUDED.updated_at
+RETURNING (SELECT CASE WHEN count(*)=0 THEN 'created' WHEN bool_or((committed, on_order, sap_on_hand) IS DISTINCT FROM ($5,$6,$7)) THEN 'updated' ELSE 'unchanged' END FROM old)`,
+			id, company, warehouse, productID, num(info["Committed"]).Round(3), num(info["Ordered"]).Round(3), num(info["InStock"]).Round(3), checkedAt).Scan(&got); err != nil {
+			return "", err
+		}
+		if got == created || got == updated && outcome != created || outcome == skipped {
+			outcome = got
+		}
+	}
+	return outcome, nil
+}
+
+// balanceRows: penangan baris Items (ItemCode, ItemWarehouseInfoCollection).
+func (s *session) balanceRows() (func(map[string]any) (string, error), error) {
+	rows, err := s.Pool.Query(s.ctx, "SELECT code, id FROM warehouses WHERE company_id=$1", s.company)
+	if err != nil {
+		return nil, err
+	}
+	warehouses := map[string]uuid.UUID{}
+	var code string
+	var id uuid.UUID
+	if _, err := pgx.ForEachRow(rows, []any{&code, &id}, func() error { warehouses[code] = id; return nil }); err != nil {
+		return nil, err
+	}
+	checkedAt := time.Now().UTC()
+	return func(row map[string]any) (string, error) {
+		sku := cut(row["ItemCode"], 40)
+		if sku == "" {
+			return skipped, nil
+		}
+		product, err := s.lookup("products", "sku", sku)
+		if err != nil || product == uuid.Nil {
+			return skipped, err
+		}
+		return s.storeBalances(s.ctx, s.company, product, warehouses, list(row["ItemWarehouseInfoCollection"]), checkedAt)
+	}, nil
+}
+
+const balanceFields = "ItemCode,ItemWarehouseInfoCollection"
+
+// itemQueries memecah SKU menjadi query Items per itemFilterChunk.
+func itemQueries(skus []string) (out []url.Values) {
+	for chunk := range slices.Chunk(skus, itemFilterChunk) {
+		terms := make([]string, len(chunk))
+		for i, sku := range chunk {
+			terms[i] = "ItemCode eq " + quote(sku)
+		}
+		q := sel(balanceFields)
+		q.Set("$filter", strings.Join(terms, " or "))
+		out = append(out, q)
+	}
+	return out
+}
+
+// refreshTouched merekonsiliasi item yang baru bermutasi; gagal hanya dicatat, run master mengulanginya.
+func (im Importer) refreshTouched(ctx context.Context, c *Client, company uuid.UUID, skus []string) {
+	if len(skus) == 0 {
+		return
+	}
+	row, err := (&session{Importer: im, ctx: ctx, company: company}).balanceRows()
+	for _, q := range itemQueries(skus) {
+		if err != nil {
+			break
+		}
+		err = c.Each(ctx, "Items", q, func(r map[string]any) error {
+			_, err := row(r)
+			return err
+		})
+	}
+	if err != nil {
+		im.Log.Warn("sap stok: rekonsiliasi item bermutasi gagal", "company", company, "error", err)
+	}
+}
+
+// stockStep menyalin mutasi di run master; gagalnya tidak menggagalkan run.
+func (s *session) stockStep() error {
+	if err := s.checkCancelled(); err != nil {
+		return err
+	}
+	p := s.summary["stock_mutation"]
+	p.Status = "running"
+	if err := s.save(s.ctx); err != nil {
+		return err
+	}
+	res, syncErr := s.syncStock(s.ctx, s.client, s.company, true)
+	if err := s.checkCancelled(); err != nil {
+		p.Status = "pending"
+		return err
+	}
+	p.Fetched, p.Created, p.Skipped = res.Fetched, res.Created, res.Skipped
+	p.Status = "done"
+	if syncErr != nil || res.Halted != "" {
+		p.Status = "failed"
+	}
+	if syncErr != nil {
+		s.Log.Error("sap stok: salin mutasi gagal", "company", s.company, "error", syncErr)
+		if _, err := s.Pool.Exec(s.ctx, "UPDATE company_details SET sap_stock_sync_error=$2 WHERE id=$1", s.company, cut(syncErr.Error(), 500)); err != nil {
+			return err
+		}
+		// sesi bisa ikut macet sesudah query gagal: ganti sesi sebelum langkah berikutnya
+		s.client.Logout(s.ctx)
+		if err := s.client.Login(s.ctx); err != nil {
+			return err
+		}
+	} else if _, err := s.Pool.Exec(s.ctx, "UPDATE company_details SET sap_stock_synced_at=$2, sap_stock_sync_error=$3 WHERE id=$1",
+		s.company, time.Now().UTC(), opt(res.Halted)); err != nil {
+		return err
+	}
+	return s.save(s.ctx)
+}
+
+// balanceStep merekonsiliasi saldo OITW: penuh sekali sehari, selain itu hanya item yang bermutasi.
+func (s *session) balanceStep() error {
+	var last *time.Time
+	if err := s.Pool.QueryRow(s.ctx, "SELECT sap_stock_reconciled_at FROM company_details WHERE id=$1", s.company).Scan(&last); err != nil {
+		return err
+	}
+	full := s.initial || s.lastSync == nil || last == nil || time.Since(*last) > fullReconcileAfter
+	queries := []url.Values{sel(balanceFields)}
+	if !full {
+		rows, err := s.Pool.Query(s.ctx, `SELECT DISTINCT p.sku FROM warehouse_stock_ledgers l JOIN products p ON p.id=l.product_id
+LEFT JOIN warehouse_stocks w ON w.warehouse_id=l.warehouse_id AND w.product_id=l.product_id
+WHERE l.company_id=$1 AND (w.sap_checked_at IS NULL OR l.created_at >= w.sap_checked_at)`, s.company)
+		if err != nil {
+			return err
+		}
+		skus, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		queries = itemQueries(skus)
+	}
+	if len(queries) == 0 {
+		if err := s.checkCancelled(); err != nil {
+			return err
+		}
+		s.summary["warehouse_stock"].Status = "done"
+		return s.save(s.ctx)
+	}
+	row, err := s.balanceRows()
+	if err != nil {
+		return err
+	}
+	for _, q := range queries {
+		if err := s.each(step{object: "warehouse_stock", resource: "Items", query: q, row: row}); err != nil {
+			return err
+		}
+	}
+	s.reconciled = full
+	return nil
 }

@@ -45,6 +45,8 @@ var objects = []object{
 	{"price_list_detail", "Harga per Produk", "ITM1"},
 	{"period_volume", "Diskon Periode & Volume", "OSPP"},
 	{"discount_group", "Grup Diskon", "OEDG"},
+	{"stock_mutation", "Mutasi Stok", "OIVL"},
+	{"warehouse_stock", "Saldo Stok SAP (rekonsiliasi)", "OITW"},
 }
 
 type progress struct {
@@ -77,6 +79,8 @@ type session struct {
 	run, company       uuid.UUID
 	initial            bool
 	unlinked           bool // ada pelanggan easyPOS yang menunggu CardCode
+	lastSync           *time.Time
+	reconciled         bool // run ini merekonsiliasi seluruh saldo OITW
 	today              string
 	loc                *time.Location // zona waktu company
 	seenRefs           []string       // sap_ref diskon yang masih ada di SAP pada objek berjalan
@@ -95,10 +99,9 @@ func (im Importer) Run(ctx context.Context, runID uuid.UUID) error {
 		ids: map[string]map[string]uuid.UUID{}, phones: map[string]string{}, barcodes: map[string]string{}, retailLists: map[string]uuid.UUID{}}
 	var mode, tz string
 	var marksRaw string
-	var lastSync *time.Time
 	err := im.Pool.QueryRow(ctx, `SELECT r.company_id, r.mode, c.timezone, coalesce(c.sap_sync_watermarks::text,'{}'), c.sap_last_synced_at,
 EXISTS(SELECT 1 FROM customers x WHERE x.company_id=c.id AND x.source='manual' AND x.sap_sync_status='pending' AND x.sap_synced_at IS NULL)
-FROM sap_sync_runs r JOIN company_details c ON c.id=r.company_id WHERE r.id=$1 AND r.status='running'`, runID).Scan(&s.company, &mode, &tz, &marksRaw, &lastSync, &s.unlinked)
+FROM sap_sync_runs r JOIN company_details c ON c.id=r.company_id WHERE r.id=$1 AND r.status='running'`, runID).Scan(&s.company, &mode, &tz, &marksRaw, &s.lastSync, &s.unlinked)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -111,7 +114,7 @@ FROM sap_sync_runs r JOIN company_details c ON c.id=r.company_id WHERE r.id=$1 A
 		if err := json.Unmarshal([]byte(marksRaw), &marks); err != nil {
 			return fmt.Errorf("membaca penanda sinkronisasi: %w", err)
 		}
-		s.changed = map[string]string{"items": changedSince(marks["items"], lastSync), "business_partners": changedSince(marks["business_partners"], lastSync)}
+		s.changed = map[string]string{"items": changedSince(marks["items"], s.lastSync), "business_partners": changedSince(marks["business_partners"], s.lastSync)}
 	}
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
@@ -154,7 +157,10 @@ func (s *session) importAll() error {
 			return err
 		}
 	}
-	return nil
+	if err := s.stockStep(); err != nil {
+		return err
+	}
+	return s.balanceStep()
 }
 
 type step struct {
@@ -301,13 +307,18 @@ func (s *session) finish(started time.Time, runErr error) error {
 	if err != nil {
 		return err
 	}
+	var reconciledAt *time.Time
+	if s.reconciled {
+		reconciledAt = &started
+	}
 	return database.InTx(ctx, s.Pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, "UPDATE sap_sync_runs SET status='success', finished_at=$2, updated_at=$2 WHERE id=$1 AND status='running'", s.run, time.Now().UTC())
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
 		_, err = tx.Exec(ctx, `UPDATE company_details SET sap_last_synced_at=$2, sap_initial_imported_at=coalesce(sap_initial_imported_at,$2),
-sap_sync_watermarks=(coalesce(sap_sync_watermarks::jsonb,'{}'::jsonb) || $3::jsonb)::json WHERE id=$1`, s.company, started, string(marks))
+sap_stock_reconciled_at=coalesce($4,sap_stock_reconciled_at),
+sap_sync_watermarks=(coalesce(sap_sync_watermarks::jsonb,'{}'::jsonb) || $3::jsonb)::json WHERE id=$1`, s.company, started, string(marks), reconciledAt)
 		if err != nil {
 			return fmt.Errorf("menyimpan penanda sinkronisasi: %w", err)
 		}

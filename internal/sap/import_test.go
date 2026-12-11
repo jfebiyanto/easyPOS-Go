@@ -51,6 +51,7 @@ type importSAP struct {
 	before func(string)      // dipanggil sebelum menjawab resource
 	rows   map[string]string // pengganti fixture
 	filter map[string][]string
+	logins int
 	url    string
 
 	// SQL Query mutasi stok
@@ -67,6 +68,9 @@ func newImportSAP(t *testing.T) *importSAP {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 		if name == "Login" || name == "Logout" {
+			if name == "Login" {
+				f.logins++
+			}
 			_, _ = w.Write([]byte(`{}`))
 			return
 		}
