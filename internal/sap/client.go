@@ -251,3 +251,38 @@ func (c *Client) Update(ctx context.Context, path string, body any) error {
 	_, err := c.do(ctx, http.MethodPatch, c.url(path, nil), "memperbarui "+path, body)
 	return err
 }
+
+// EnsureSQLQuery membuat SQL Query tersimpan, atau memperbaruinya bila teksnya berbeda.
+func (c *Client) EnsureSQLQuery(ctx context.Context, code, name, sql string) error {
+	path := "SQLQueries(" + quote(code) + ")"
+	cur, err := c.Find(ctx, path, nil)
+	switch {
+	case err != nil:
+	case cur == nil:
+		_, err = c.Create(ctx, "SQLQueries", map[string]string{"SqlCode": code, "SqlName": name, "SqlText": sql})
+	case normalizeSQL(str(cur["SqlText"])) != normalizeSQL(sql):
+		err = c.Update(ctx, path, map[string]string{"SqlText": sql})
+	}
+	if err != nil {
+		return fmt.Errorf("Gagal menyiapkan SQL Query %s di SAP B1: %w", code, err)
+	}
+	return nil
+}
+
+// SAP menulis ulang teks query; tanpa normalisasi query di-PATCH setiap sinkronisasi.
+func normalizeSQL(s string) string {
+	return strings.ToLower(strings.Join(strings.Fields(strings.ReplaceAll(s, `"`, "")), " "))
+}
+
+// RunSQLQuery membaca halaman pertama saja; nextLink tidak diikuti, pemanggil mengulang dengan cursor baru.
+func (c *Client) RunSQLQuery(ctx context.Context, code, params string) (rows []map[string]any, hasMore bool, err error) {
+	out, err := c.do(ctx, http.MethodPost, c.url("SQLQueries("+quote(code)+")/List", nil), "menjalankan SQL Query "+code,
+		map[string]string{"ParamList": params})
+	if err != nil {
+		return nil, false, err
+	}
+	if _, ok := out["value"].([]any); !ok {
+		return nil, false, fmt.Errorf("gagal menjalankan SQL Query %s di SAP B1: respons tanpa daftar", code)
+	}
+	return list(out["value"]), out["odata.nextLink"] != nil || out["@odata.nextLink"] != nil, nil
+}

@@ -3,6 +3,7 @@ package sap_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -118,5 +119,68 @@ func TestNormalizeURL(t *testing.T) {
 		if got != want || (want == "") != (err != nil) {
 			t.Errorf("%q => %q %v", in, got, err)
 		}
+	}
+}
+
+func TestSQLQuery(t *testing.T) {
+	ctx := context.Background()
+	const code, name, sql = "EPOS_STOCK_MUTATION", "nama", `SELECT T0."TransSeq" FROM "OIVL" T0 WHERE T0."TransSeq" > :lastTransSeq`
+	var stored string // teks di SAP; kosong = 404
+	var calls []string
+	var body map[string]string
+	list := `{"value":[{"TransSeq":5}],"odata.nextLink":"x"}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		body = nil
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/List") && list != "":
+			_, _ = w.Write([]byte(list))
+		case r.Method == http.MethodGet && stored != "":
+			_ = json.NewEncoder(w).Encode(map[string]string{"SqlText": stored})
+		case r.Method == http.MethodGet || strings.HasSuffix(r.URL.Path, "/List"):
+			w.WriteHeader(404)
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c, err := sap.New(sap.Config{BaseURL: srv.URL + "/b1s/v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const one = "/b1s/v1/SQLQueries('EPOS_STOCK_MUTATION')"
+	ensure := func(label, current, want string) {
+		t.Helper()
+		stored, calls = current, nil
+		if err := c.EnsureSQLQuery(ctx, code, name, sql); err != nil || strings.Join(calls, ", ") != want {
+			t.Fatalf("%s: %v %q", label, err, calls)
+		}
+	}
+	ensure("belum ada", "", "GET "+one+", POST /b1s/v1/SQLQueries")
+	if len(body) != 3 || body["SqlCode"] != code || body["SqlName"] != name || body["SqlText"] != sql {
+		t.Fatalf("body POST: %v", body)
+	}
+	ensure("teks beda", "SELECT 1", "GET "+one+", PATCH "+one)
+	if len(body) != 1 || body["SqlText"] != sql {
+		t.Fatalf("body PATCH: %v", body)
+	}
+	ensure("diformat ulang SAP", "select  T0.TransSeq\r\nFROM OIVL T0 where T0.\"TransSeq\" > :lastTransSeq ", "GET "+one)
+
+	calls = nil
+	rows, more, err := c.RunSQLQuery(ctx, code, "lastTransSeq=120")
+	if err != nil || !more || len(rows) != 1 || rows[0]["TransSeq"] != json.Number("5") {
+		t.Fatalf("run: %v %v %v", rows, more, err)
+	}
+	if strings.Join(calls, "") != "POST "+one+"/List" || body["ParamList"] != "lastTransSeq=120" {
+		t.Fatalf("request: %q %v", calls, body)
+	}
+	list = `{"value":[]}`
+	if _, more, err = c.RunSQLQuery(ctx, code, ""); err != nil || more {
+		t.Fatalf("tanpa nextLink: %v %v", more, err)
+	}
+	list = ""
+	if _, _, err = c.RunSQLQuery(ctx, code, ""); !errors.Is(err, sap.ErrNotFound) {
+		t.Fatalf("404: %v", err)
 	}
 }
