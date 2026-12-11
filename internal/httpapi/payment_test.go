@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -53,6 +54,12 @@ func TestPaymentTypes(t *testing.T) {
 	}
 	if kept := data(t, e.want(e.do("PUT", "/api/payment-types/"+id, owner, false, m{"order_number": 3}), 200)); len(kept["store_ids"].([]any)) != 1 {
 		t.Fatalf("gerai tidak boleh hilang bila tidak dikirim: %v", kept)
+	}
+	e.want(e.do("PUT", "/api/payment-types/"+id, owner, false, m{"store_ids": []string{b}}), 200) // sama → tidak dicatat
+	var n int
+	var last string
+	if err := e.pool.QueryRow(t.Context(), "SELECT count(*), (array_agg(properties::text ORDER BY id DESC))[1] FROM activity_logs WHERE action='payment_type.stores_updated'").Scan(&n, &last); err != nil || n != 2 || strings.Count(last, a) != 1 || strings.Count(last, b) != 2 {
+		t.Fatalf("audit gerai (buat + ubah): %v %d %s", err, n, last)
 	}
 	for field, body := range map[string]m{
 		"code":         {"code": "TRF", "store_ids": []string{a}},

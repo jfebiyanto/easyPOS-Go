@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/jfebiyanto/easyPOS-Go/internal/audit"
 	"github.com/jfebiyanto/easyPOS-Go/internal/crud"
@@ -146,16 +147,33 @@ func validatePaymentType(c *crud.Ctx, m, old crud.Record, in map[string]any, err
 	return nil
 }
 
-func saveStores(c *crud.Ctx, id string, _, _ crud.Record, in map[string]any) error {
+func saveStores(c *crud.Ctx, id string, m, _ crud.Record, in map[string]any) error {
 	ids, provided, _ := storeIDs(in)
 	if !provided {
 		return nil
 	}
+	rows, err := c.Q.Query(c.Ctx, "SELECT store_id::text FROM payment_type_store WHERE payment_type_id=$1::uuid ORDER BY 1", id)
+	if err != nil {
+		return err
+	}
+	before, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
 	if _, err := c.Q.Exec(c.Ctx, "DELETE FROM payment_type_store WHERE payment_type_id=$1::uuid", id); err != nil {
 		return err
 	}
-	_, err := c.Q.Exec(c.Ctx, "INSERT INTO payment_type_store (payment_type_id, store_id) SELECT $1::uuid, unnest($2::uuid[])", id, ids)
-	return err
+	if _, err := c.Q.Exec(c.Ctx, "INSERT INTO payment_type_store (payment_type_id, store_id) SELECT $1::uuid, unnest($2::uuid[])", id, ids); err != nil {
+		return err
+	}
+	// Daftar gerai bukan kolom, jadi tidak ikut diff audit mesin CRUD.
+	slices.Sort(ids)
+	if slices.Equal(before, ids) {
+		return nil
+	}
+	return audit.Log(c.Ctx, c.Q, audit.Entry{CompanyID: c.A.CompanyID, ActorID: c.A.UserID, ActorName: c.A.Name, StoreID: c.A.StoreID,
+		Action: "payment_type.stores_updated", SubjectType: "payment_type", SubjectID: uuid.MustParse(id), Description: fmt.Sprintf("Gerai tipe pembayaran diubah: %v", m["code"]),
+		Properties: map[string]any{"old": map[string]any{"store_ids": before}, "new": map[string]any{"store_ids": ids}}})
 }
 
 func decorate(c *crud.Ctx, recs []crud.Record, _ bool) error {
