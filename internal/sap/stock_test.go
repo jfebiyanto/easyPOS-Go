@@ -274,3 +274,52 @@ func TestStockRefreshTouched(t *testing.T) {
 		t.Error("kegagalan harus dicatat")
 	}
 }
+
+func TestStockTick(t *testing.T) {
+	r := newRig(t)
+	r.imp.Stock = sap.NewStockMemo()
+	tick := func() {
+		t.Helper()
+		if err := r.imp.StockTick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	noList := func(why string) {
+		t.Helper()
+		r.fake.params = nil
+		tick()
+		if len(r.fake.params) != 0 {
+			t.Errorf("%s: %q", why, r.fake.params)
+		}
+	}
+	noList("sebelum impor awal")
+	r.run()
+	r.exec("UPDATE company_details SET sap_auto_sync=false")
+	noList("auto sync mati")
+	r.exec("UPDATE company_details SET sap_auto_sync=true")
+	queued := r.queue()
+	noList("ada run antre")
+	r.exec("DELETE FROM sap_sync_runs WHERE id=$1", queued)
+
+	// tertahan: satu run delta, tidak diulang dalam 10 menit
+	r.exec("UPDATE sap_sync_runs SET created_at=created_at - interval '11 minutes'")
+	r.fake.oivl = []map[string]any{move(1, 59, "ZZ", 1, 0)}
+	const stockRuns = "SELECT string_agg(mode||' '||status, ',') FROM sap_sync_runs WHERE trigger='stock'"
+	r.exec("UPDATE company_details SET sap_stock_synced_at=NULL")
+	tick()
+	r.want("SELECT sap_stock_synced_at IS NOT NULL FROM company_details", "true")
+	r.want(stockRuns, "delta queued")
+	r.want("SELECT sap_stock_sync_error LIKE '%item ZZ%' FROM company_details", "true")
+	r.exec("UPDATE sap_sync_runs SET status='failed' WHERE trigger='stock'")
+	tick()
+	r.want(stockRuns, "delta failed")
+	r.exec("UPDATE products SET sku='ZZ' WHERE sku='A2'")
+	tick()
+	r.want("SELECT sap_stock_sync_error IS NULL FROM company_details", "true")
+
+	before := r.one("SELECT sap_stock_synced_at FROM company_details")
+	r.fake.fail = "Login"
+	tick()
+	r.want("SELECT coalesce(sap_stock_sync_error,'') <> '' FROM company_details", "true")
+	r.want("SELECT sap_stock_synced_at FROM company_details", before)
+}

@@ -1,6 +1,6 @@
 export type RunObject = { key: string; label: string; table: string; status: string; fetched: number; created: number; updated: number; unchanged: number; skipped: number }
 export type Run = { id: string; mode: string; trigger: string; status: string; error: string; created_at: string | null; finished_at: string | null; objects: RunObject[] }
-export type ImportView = { active: boolean; initial_imported_at: string | null; last_synced_at: string | null; auto_sync: boolean; interval_minutes: number; products: number; customers: number; runs: Run[] }
+export type ImportView = { active: boolean; initial_imported_at: string | null; last_synced_at: string | null; auto_sync: boolean; interval_minutes: number; products: number; customers: number; runs: Run[]; stock_synced_at: string | null; stock_sync_error: string; timezone: string }
 
 export const isRunning = (r: Run | undefined) => r?.status === 'queued' || r?.status === 'running'
 
@@ -21,3 +21,6 @@ const objectLabels: Record<string, string> = { pending: 'Menunggu', running: 'Be
 
 export const runStatus = (s: string) => runLabels[s] ?? s
 export const objectStatus = (s: string) => objectLabels[s] ?? s
+
+export const stockSyncText = (v: ImportView) =>
+  `Sinkronisasi stok terakhir: ${v.stock_synced_at ? new Date(v.stock_synced_at).toLocaleString('id-ID', { timeZone: v.timezone, dateStyle: 'medium', timeStyle: 'short' }) : '-'}`

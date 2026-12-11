@@ -76,14 +76,16 @@ FROM sap_sync_runs WHERE company_id=$1 ORDER BY created_at DESC, id DESC LIMIT 5
 
 func (h *handler) runs(w http.ResponseWriter, r *http.Request) {
 	c := h.b.Ctx(r)
-	var imported, last *time.Time
+	var imported, last, stockSynced *time.Time
+	var stockError, timezone string
 	var products, customers, interval int
 	var auto bool
 	active, err := Active(c.Ctx, c.Q, c.A.CompanyID)
 	if err == nil {
 		err = c.Q.QueryRow(c.Ctx, `SELECT sap_initial_imported_at, sap_last_synced_at, sap_auto_sync, sap_sync_interval_minutes,
-(SELECT count(*) FROM products WHERE company_id=$1), (SELECT count(*) FROM customers WHERE company_id=$1)
-FROM company_details WHERE id=$1`, c.A.CompanyID).Scan(&imported, &last, &auto, &interval, &products, &customers)
+(SELECT count(*) FROM products WHERE company_id=$1), (SELECT count(*) FROM customers WHERE company_id=$1),
+sap_stock_synced_at, coalesce(sap_stock_sync_error,''), timezone
+FROM company_details WHERE id=$1`, c.A.CompanyID).Scan(&imported, &last, &auto, &interval, &products, &customers, &stockSynced, &stockError, &timezone)
 	}
 	var runs []runView
 	if err == nil {
@@ -95,7 +97,8 @@ FROM company_details WHERE id=$1`, c.A.CompanyID).Scan(&imported, &last, &auto, 
 	}
 	httpx.JSON(w, 200, map[string]any{"data": map[string]any{"active": active, "initial_imported_at": imported,
 		"last_synced_at": last, "auto_sync": auto, "interval_minutes": interval,
-		"products": products, "customers": customers, "runs": runs}})
+		"products": products, "customers": customers, "runs": runs,
+		"stock_synced_at": stockSynced, "stock_sync_error": stockError, "timezone": timezone}})
 }
 
 func logRun(c *crud.Ctx, action, desc string, run uuid.UUID) error {

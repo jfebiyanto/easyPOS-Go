@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, type Me } from '../../shared/api'
 import { ConfirmDialog, useToast } from '../../shared/ui/overlays'
 import { FormField, inputCls, Switch } from '../../shared/ui/controls'
-import { canStart, canSync, intervalError, isRunning, objectStatus, runStatus, startMessage, type ImportView, type Run } from './sapImportLogic'
+import { canStart, canSync, intervalError, isRunning, objectStatus, runStatus, startMessage, stockSyncText, type ImportView, type Run } from './sapImportLogic'
 
 const primaryBtn = 'rounded-xl bg-primary px-5 py-2.5 text-sm font-medium text-on-primary hover:bg-primary-hover disabled:opacity-60'
 const secondaryBtn = 'rounded-xl border border-border px-4 py-2.5 text-sm hover:bg-surface-2 disabled:opacity-60'
@@ -74,6 +74,15 @@ function Schedule({ view, onSaved }: { view: ImportView; onSaved: (r: { data: Im
   )
 }
 
+export function StockSync({ view }: { view: ImportView }) {
+  return (
+    <>
+      {view.initial_imported_at && <p className="mt-1 text-sm text-muted">{stockSyncText(view)}</p>}
+      {view.stock_sync_error && <p role="alert" className="mt-3 break-words rounded-xl bg-warn-soft px-3 py-2 text-sm text-warn">{view.stock_sync_error}</p>}
+    </>
+  )
+}
+
 export function SapImportPage({ me }: { me: Me }) {
   const allowed = !!me.permissions['admin.sap-import.index']?.visible
   const qc = useQueryClient()
@@ -106,6 +115,7 @@ export function SapImportPage({ me }: { me: Me }) {
             ? `Impor awal selesai ${when(v.initial_imported_at)}.`
             : 'Impor awal menarik grup pajak, gudang, kartu kredit, grup produk, merek, satuan, pelanggan, produk, dan daftar harga retail.'}
         </p>
+        <StockSync view={v} />
         <div className="mt-4 flex flex-wrap gap-2">
           {!v.initial_imported_at && (
             <button type="button" disabled={!canStart(v) || send.isPending} onClick={() => setConfirming(true)} className={primaryBtn}>Mulai impor awal</button>

@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/shopspring/decimal"
 
+	"github.com/jfebiyanto/easyPOS-Go/internal/crud"
 	"github.com/jfebiyanto/easyPOS-Go/internal/platform/database"
 )
 
@@ -24,12 +25,13 @@ const (
 		`T0."ItemCode", T0."LocCode", T0."InQty", T0."OutQty", T0."DocDate" ` +
 		`FROM "OIVL" T0 WHERE T0."TransSeq" > :lastTransSeq AND T0."LocType" = 64 ` +
 		`AND (T0."InQty" <> 0 OR T0."OutQty" <> 0) ORDER BY T0."TransSeq"`
-	stockLookback      = 100 // TransSeq yang dibaca ulang untuk baris terlambat
-	stockLookbackEvery = 10 * time.Minute
-	stockMaxPages      = 50 // per sinkronisasi; sisanya lanjut berikutnya
-	itemFilterChunk    = 20 // ItemCode per $filter OData
-	fullReconcileAfter = 24 * time.Hour
-	masterRetryAfter   = 10 * time.Minute // jeda run delta yang dipicu mutasi tertahan
+	stockLookback       = 100 // TransSeq yang dibaca ulang untuk baris terlambat
+	stockLookbackEvery  = 10 * time.Minute
+	stockMaxPages       = 50 // per sinkronisasi; sisanya lanjut berikutnya
+	itemFilterChunk     = 20 // ItemCode per $filter OData
+	fullReconcileAfter  = 24 * time.Hour
+	masterRetryAfter    = 10 * time.Minute // jeda run delta yang dipicu mutasi tertahan
+	stockCompanyTimeout = 45 * time.Second // per company dalam satu tick
 )
 
 // Pemetaan mengikuti WarehouseStockLedger::SAP_TRANS_TYPES; 67 bergantung pada arah qty.
@@ -393,4 +395,84 @@ WHERE l.company_id=$1 AND (w.sap_checked_at IS NULL OR l.created_at >= w.sap_che
 	}
 	s.reconciled = full
 	return nil
+}
+
+// StockTick menyalin mutasi baru tiap company yang sudah impor awal; company dengan run master antre atau
+// berjalan dilewati karena run itu menyalin mutasi sendiri.
+func (im Importer) StockTick(ctx context.Context) error {
+	rows, err := im.Pool.Query(ctx, `SELECT c.id FROM company_details c WHERE c.sap_enabled AND c.sap_auto_sync AND c.sap_initial_imported_at IS NOT NULL
+AND coalesce(c.sap_endpoint_url,'')<>'' AND coalesce(c.sap_db_name,'')<>'' AND coalesce(c.sap_username,'')<>'' AND coalesce(c.sap_password,'')<>''
+AND NOT EXISTS(SELECT 1 FROM sap_sync_runs r WHERE r.company_id=c.id AND r.status IN ('queued','running'))`)
+	if err != nil {
+		return err
+	}
+	companies, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return err
+	}
+	for _, company := range companies {
+		// satu SAP yang lambat tidak boleh menahan company lain
+		limited, cancel := context.WithTimeout(ctx, stockCompanyTimeout)
+		res, err := im.stockCompany(limited, company)
+		cancel()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			im.Log.Error("sap stok: sinkronisasi gagal", "company", company, "error", err)
+			_, err = im.Pool.Exec(ctx, "UPDATE company_details SET sap_stock_sync_error=$2 WHERE id=$1", company, cut(err.Error(), 500))
+		} else {
+			_, err = im.Pool.Exec(ctx, "UPDATE company_details SET sap_stock_synced_at=$2, sap_stock_sync_error=$3 WHERE id=$1",
+				company, time.Now().UTC(), opt(res.Halted))
+		}
+		if err == nil && res.Halted != "" {
+			err = im.queueForMaster(ctx, company)
+		}
+		if err != nil {
+			im.Log.Error("sap stok: menyimpan status gagal", "company", company, "error", err)
+		}
+	}
+	return nil
+}
+
+func (im Importer) stockCompany(ctx context.Context, company uuid.UUID) (StockResult, error) {
+	cfg, err := LoadConfig(&crud.Ctx{Ctx: ctx, Q: im.Pool, A: crud.Actor{CompanyID: company}}, im.Key)
+	if err != nil {
+		var ae *crud.APIError
+		if errors.As(err, &ae) {
+			err = errors.New(reenter)
+		}
+		return StockResult{}, err
+	}
+	c, err := New(cfg)
+	if err != nil {
+		return StockResult{}, err
+	}
+	defer func() {
+		out, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		c.Logout(out)
+	}()
+	if err := c.Login(ctx); err != nil {
+		return StockResult{}, err
+	}
+	res, err := im.syncStock(ctx, c, company, false)
+	if err != nil {
+		return StockResult{}, err
+	}
+	im.refreshTouched(ctx, c, company, res.Touched)
+	return res, nil
+}
+
+// queueForMaster mengantrekan run delta agar master yang kurang ikut ditarik.
+func (im Importer) queueForMaster(ctx context.Context, company uuid.UUID) error {
+	id, err := uuid.NewV7()
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	_, err = im.Pool.Exec(ctx, `INSERT INTO sap_sync_runs (id, company_id, mode, trigger, status, created_at, updated_at)
+SELECT $1,$2,'delta','stock','queued',$3,$3 WHERE NOT EXISTS(SELECT 1 FROM sap_sync_runs WHERE company_id=$2 AND created_at > $4)
+ON CONFLICT DO NOTHING`, id, company, now, now.Add(-masterRetryAfter))
+	return err
 }

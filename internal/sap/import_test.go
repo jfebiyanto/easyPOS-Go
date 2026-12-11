@@ -70,6 +70,10 @@ func newImportSAP(t *testing.T) *importSAP {
 		if name == "Login" || name == "Logout" {
 			if name == "Login" {
 				f.logins++
+				if f.fail == "Login" {
+					w.WriteHeader(500)
+					return
+				}
 			}
 			_, _ = w.Write([]byte(`{}`))
 			return

@@ -77,6 +77,10 @@ func TestSAPRuns(t *testing.T) {
 	want(e.do("POST", "/api/sap/runs", owner, false, start), 200, "macet")
 	exec("UPDATE sap_sync_runs SET status='success' WHERE status='queued'")
 	exec("UPDATE company_details SET sap_initial_imported_at=now()")
+	exec("UPDATE company_details SET sap_stock_synced_at='2026-12-03 20:00:00', sap_stock_sync_error='stok tertahan', timezone='Asia/Jakarta'")
+	for _, field := range []string{"stock_synced_at:2026-12-03T20:00:00Z", "stock_sync_error:stok tertahan", "timezone:Asia/Jakarta"} {
+		want(e.do("GET", "/api/sap/runs", owner, false, nil), 200, field)
+	}
 	want(e.do("POST", "/api/sap/runs", owner, false, start), 409, "sudah pernah")
 
 	var audits int

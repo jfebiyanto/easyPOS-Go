@@ -1,8 +1,11 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { canStart, canSync, intervalError, isRunning, objectStatus, runStatus, startMessage, type ImportView, type Run } from './sapImportLogic'
+import { StockSync } from './sapImport'
+import { canStart, canSync, intervalError, isRunning, objectStatus, runStatus, startMessage, stockSyncText, type ImportView, type Run } from './sapImportLogic'
 
 const run = (status: string): Run => ({ id: '1', mode: 'initial', trigger: 'manual', status, error: '', created_at: null, finished_at: null, objects: [] })
-const view = (over: Partial<ImportView> = {}): ImportView => ({ active: true, initial_imported_at: null, last_synced_at: null, auto_sync: true, interval_minutes: 30, products: 0, customers: 0, runs: [], ...over })
+const view = (over: Partial<ImportView> = {}): ImportView => ({ active: true, initial_imported_at: null, last_synced_at: null, auto_sync: true, interval_minutes: 30, products: 0, customers: 0, runs: [], stock_synced_at: null, stock_sync_error: '', timezone: 'Asia/Jakarta', ...over })
 
 describe('impor SAP', () => {
   it('antre dan berjalan dihitung masih berjalan', () => {
@@ -28,6 +31,17 @@ describe('impor SAP', () => {
   it('memperingatkan bila sudah ada produk atau pelanggan', () => {
     expect(startMessage(view())).not.toContain('sudah berisi')
     expect(startMessage(view({ products: 20, customers: 5 }))).toContain('sudah berisi 20 produk dan 5 pelanggan')
+  })
+  it('sinkronisasi stok terakhir ditulis dalam zona company', () => {
+    expect(stockSyncText(view())).toBe('Sinkronisasi stok terakhir: -')
+    expect(stockSyncText(view({ stock_synced_at: '2026-12-03T20:00:00Z' }))).toMatch(/4 Des 2026.*03\.00/)
+  })
+  it('info sinkron stok dan peringatan error tampil', () => {
+    const html = (over: Partial<ImportView>) => renderToStaticMarkup(createElement(StockSync, { view: view(over) }))
+    expect(html({})).toBe('')
+    const shown = html({ initial_imported_at: '2026-12-03T00:00:00Z', stock_sync_error: 'stok tertahan' })
+    expect(shown).toContain('Sinkronisasi stok terakhir')
+    expect(shown).toMatch(/role="alert"[^>]*>stok tertahan</)
   })
   it('status berbahasa Indonesia', () => {
     expect(runStatus('success')).toBe('Berhasil')

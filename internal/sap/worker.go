@@ -22,7 +22,7 @@ func StartWorker(ctx context.Context, pool *pgxpool.Pool, key []byte, log *slog.
 	if _, err := pool.Exec(ctx, "UPDATE sap_sync_runs SET status='failed', error='terhenti karena server dimulai ulang', finished_at=$1, updated_at=$1 WHERE status='running'", time.Now().UTC()); err != nil {
 		log.Error("sap: menutup run terputus", "error", err)
 	}
-	im := Importer{Pool: pool, Key: key, Log: log}
+	im := Importer{Pool: pool, Key: key, Log: log, Stock: NewStockMemo()}
 	go func() {
 		defer close(w.done)
 		tick := time.NewTicker(time.Minute)
@@ -45,6 +45,9 @@ func StartWorker(ctx context.Context, pool *pgxpool.Pool, key []byte, log *slog.
 			}
 			if err := im.safePush(ctx); err != nil && ctx.Err() == nil {
 				log.Error("sap: mengirim data", "error", err)
+			}
+			if err := im.safeStock(ctx); err != nil && ctx.Err() == nil {
+				log.Error("sap: sinkronisasi stok", "error", err)
 			}
 			select {
 			case <-ctx.Done():
@@ -114,6 +117,15 @@ func (im Importer) safePush(ctx context.Context) (err error) {
 		}
 	}()
 	return im.Push(ctx)
+}
+
+func (im Importer) safeStock(ctx context.Context) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("panik: %v", p)
+		}
+	}()
+	return im.StockTick(ctx)
 }
 
 func (w *Worker) Wake() {
