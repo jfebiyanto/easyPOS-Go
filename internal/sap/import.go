@@ -58,9 +58,10 @@ type progress struct {
 
 // Importer menjalankan satu run dari sap_sync_runs yang berstatus running.
 type Importer struct {
-	Pool *pgxpool.Pool
-	Key  []byte
-	Log  *slog.Logger
+	Pool  *pgxpool.Pool
+	Key   []byte
+	Log   *slog.Logger
+	Stock *StockMemo // nil = memo kosong per sinkronisasi
 }
 
 var errCancelled = errors.New("run dibatalkan")

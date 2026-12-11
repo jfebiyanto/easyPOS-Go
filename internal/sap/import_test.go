@@ -2,11 +2,14 @@ package sap_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -34,7 +37,8 @@ var fixtures = map[string]string{
 	"BusinessPartners": `[{"CardCode":"C1","CardName":"Ritel","GroupCode":10,"Cellular":"0811","U_SOL_RETAIL":"Y","Valid":"tYES","Frozen":"tNO","UpdateDate":"2026-11-01T00:00:00Z","UpdateTime":"10:00:00"},
 		{"CardCode":"C2","CardName":"Bentrok","GroupCode":10,"Cellular":"","Phone1":"0811","EmailAddress":"","UpdateDate":"2026-11-02T00:00:00Z","UpdateTime":"09:30"}]`,
 	"Items": `[{"ItemCode":"A1","ItemName":"Air","ItemsGroupCode":100,"Manufacturer":5,"SalesUnit":"PCS","BarCode":"899","InventoryItem":"tYES","ManageBatchNumbers":"tYES","UpdateDate":"2026-11-03T00:00:00Z","UpdateTime":"08:00:00",
-		"ItemPrices":[{"PriceList":3,"Price":9000},{"PriceList":2,"Price":5000.5},{"PriceList":1,"Price":100}]},
+		"ItemPrices":[{"PriceList":3,"Price":9000},{"PriceList":2,"Price":5000.5},{"PriceList":1,"Price":100}],
+		"ItemWarehouseInfoCollection":[{"WarehouseCode":"WH1","InStock":10,"Committed":2,"Ordered":3}]},
 		{"ItemCode":"A2","ItemName":"Jasa","ItemsGroupCode":999,"Manufacturer":-1,"InventoryUOM":"JAM","BarCode":"899","InventoryItem":"tNO","Frozen":"tYES","ItemPrices":[{"PriceList":2,"Price":0}]},
 		{"ItemCode":""}]`,
 	"SpecialPrices": `[]`, "EnhancedDiscountGroups": `[]`,
@@ -48,6 +52,14 @@ type importSAP struct {
 	rows   map[string]string // pengganti fixture
 	filter map[string][]string
 	url    string
+
+	// SQL Query mutasi stok
+	sqlText            string // kosong = query belum ada
+	sqlGets, sqlWrites int
+	oivl               []map[string]any
+	pageSize, listFail int
+	params             []string
+	onList             func() // sebelum menjawab List
 }
 
 func newImportSAP(t *testing.T) *importSAP {
@@ -62,6 +74,10 @@ func newImportSAP(t *testing.T) *importSAP {
 		defer f.mu.Unlock()
 		if f.before != nil {
 			f.before(name)
+		}
+		if strings.Contains(r.URL.Path, "/SQLQueries") {
+			f.sqlQuery(w, r, name)
+			return
 		}
 		if name == f.fail {
 			w.WriteHeader(500)
@@ -84,6 +100,46 @@ func newImportSAP(t *testing.T) *importSAP {
 	t.Cleanup(srv.Close)
 	f.url = srv.URL + "/b1s/v1"
 	return f
+}
+
+func (f *importSAP) sqlQuery(w http.ResponseWriter, r *http.Request, name string) {
+	var in map[string]string
+	_ = json.NewDecoder(r.Body).Decode(&in)
+	switch {
+	case name == "List":
+		f.params = append(f.params, in["ParamList"])
+		if f.onList != nil {
+			f.onList()
+		}
+		if f.listFail != 0 {
+			w.WriteHeader(f.listFail)
+			return
+		}
+		from, _ := strconv.Atoi(strings.TrimPrefix(in["ParamList"], "lastTransSeq="))
+		rows := []map[string]any{}
+		for _, row := range f.oivl {
+			if row["TransSeq"].(int) > from {
+				rows = append(rows, row)
+			}
+		}
+		slices.SortStableFunc(rows, func(a, b map[string]any) int { return a["TransSeq"].(int) - b["TransSeq"].(int) })
+		out := map[string]any{"value": rows}
+		if size := cmp.Or(f.pageSize, 200); len(rows) > size {
+			out["value"], out["odata.nextLink"] = rows[:size], "x"
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	case r.Method == http.MethodGet:
+		f.sqlGets++
+		if f.sqlText == "" {
+			w.WriteHeader(404)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"SqlCode": "EPOS_STOCK_MUTATION", "SqlText": f.sqlText})
+	default:
+		f.sqlWrites++
+		f.sqlText = in["SqlText"]
+		_, _ = w.Write([]byte(`{}`))
+	}
 }
 
 type rig struct {
