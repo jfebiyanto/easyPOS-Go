@@ -13,7 +13,7 @@ Branch lokal: `fase-1` (tidak di-push).
 | Lookup barcode Dus | factor 12.000 |
 | Resolve harga per Dus | `price_list_unit` |
 | store_manager | GET 200 dan POST 403 (produk, price list, tipe pembayaran, gerai, pelanggan, promosi); profil perusahaan dan settings 403 |
-| Uji manual di browser, light dan dark | **belum dilakukan** |
+| Uji browser, light dan dark (11 Des 2026) | 18 halaman master data dan form Tambah: kontras >= 4.5:1, tanpa warna hijau, tanpa overflow, tanpa error. Form Ubah, unggah gambar, POS, dan layar sempit belum diuji |
 
 ## 2. Endpoint dan route key
 CRUD standar: `GET /api/{res}`, `GET/PUT/DELETE /api/{res}/{id}`, `POST /api/{res}` dengan key `{key}.{index,store,update,destroy}` (`.show` untuk detail gerai, UoM group, price list, pelanggan).
@@ -52,11 +52,8 @@ CRUD standar: `GET /api/{res}`, `GET/PUT/DELETE /api/{res}/{id}`, `POST /api/{re
 - `seed-demo`: perusahaan "PT Demo easyPOS", menolak database yang berisi perusahaan lain. QRIS dibuat nonaktif (tanpa gambar QR palsu). Menjalankan ulang melengkapi baris yang hilang, termasuk baris demo yang sengaja dihapus.
 
 ## 4. Belum selesai
-- Uji manual browser (light dan dark).
-- Perubahan daftar gerai pada tipe pembayaran belum tercatat di properties audit.
 - Aturan pelanggan saat SAP aktif (kode kosong, hanya grup SAP): fase 2.
 - Mesin perhitungan promosi: fase 4.
-- Fase 2 (SAP B1) belum punya spesifikasi di `docs/tasks/`.
 
 ## 5. Uji manual singkat
 1. Buat database kosong, arahkan `EASYPOS_DATABASE_URL` ke sana.
